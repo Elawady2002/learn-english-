@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120" fill="none">
+  <!-- Kawaii Cozy Home + Heart for Talking about Family -->
+  <path d="M22 58 V100 C22 103 25 106 28 106 H92 C95 106 98 103 98 100 V58" fill="#FEF3C7" stroke="#1D1E24" stroke-width="5" stroke-linejoin="round"/>
+  <path d="M12 60 L60 20 L108 60" fill="#FB923C" stroke="#1D1E24" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round"/>
+  <!-- Door -->
+  <path d="M48 106 V78 C48 73 53 69 60 69 C67 69 72 73 72 78 V106 Z" fill="#38BDF8" stroke="#1D1E24" stroke-width="4.5" stroke-linejoin="round"/>
+  <circle cx="65" cy="90" r="2.8" fill="#1D1E24"/>
+  <!-- Cute Heart above roof -->
+  <path d="M60 44 C60 44 48 36 48 28 C48 23.5 51.5 20.5 55.5 20.5 C57.8 20.5 59.3 21.8 60 23.4 C60.7 21.8 62.2 20.5 64.5 20.5 C68.5 20.5 72 23.5 72 28 C72 36 60 44 60 44 Z" fill="#F43F5E" stroke="#1D1E24" stroke-width="4" stroke-linejoin="round"/>
+  <!-- Cute windows -->
+  <circle cx="35" cy="78" r="6" fill="#FFFFFF" stroke="#1D1E24" stroke-width="4"/>
+  <circle cx="85" cy="78" r="6" fill="#FFFFFF" stroke="#1D1E24" stroke-width="4"/>
+</svg>

@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120" fill="none">
+  <!-- Kawaii Medical Kit for Health, Doctor, Pharmacy, Emergencies -->
+  <path d="M44 32 V24 C44 20 47 17 51 17 H69 C73 17 76 20 76 24 V32" stroke="#1D1E24" stroke-width="5" stroke-linecap="round"/>
+  <rect x="18" y="32" width="84" height="70" rx="16" fill="#FFFFFF" stroke="#1D1E24" stroke-width="5"/>
+  <path d="M52 46 H68 V58 H80 V74 H68 V86 H52 V74 H40 V58 H52 V46 Z" fill="#F43F5E" stroke="#1D1E24" stroke-width="4.5" stroke-linejoin="round"/>
+  <circle cx="32" cy="48" r="3.5" fill="#38BDF8" stroke="#1D1E24" stroke-width="2.5"/>
+  <circle cx="88" cy="48" r="3.5" fill="#FACC15" stroke="#1D1E24" stroke-width="2.5"/>
+</svg>

@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120" fill="none">
+  <!-- Kawaii Filled-Outline Heart & Sparkles for Apologies & Thanks -->
+  <path d="M60 98 C60 98 18 72 18 44 C18 28 30 18 44 18 C52 18 57 22 60 28 C63 22 68 18 76 18 C90 18 102 28 102 44 C102 72 60 98 60 98 Z" fill="#FDE047" stroke="#1D1E24" stroke-width="5.5" stroke-linejoin="round"/>
+  <path d="M32 42 C32 34 38 29 44 29" stroke="#FFFFFF" stroke-width="4.5" stroke-linecap="round"/>
+  <!-- Cute smiling face -->
+  <circle cx="46" cy="52" r="4" fill="#1D1E24"/>
+  <circle cx="74" cy="52" r="4" fill="#1D1E24"/>
+  <ellipse cx="38" cy="59" rx="4.5" ry="2.8" fill="#FB7185"/>
+  <ellipse cx="82" cy="59" rx="4.5" ry="2.8" fill="#FB7185"/>
+  <path d="M51 59 Q60 68 69 59" stroke="#1D1E24" stroke-width="4.5" stroke-linecap="round" fill="none"/>
+  <!-- Sparkles -->
+  <path d="M104 20 L107 26 L113 29 L107 32 L104 38 L101 32 L95 29 L101 26 Z" fill="#FFFFFF" stroke="#1D1E24" stroke-width="3" stroke-linejoin="round"/>
+  <circle cx="18" cy="22" r="5" fill="#7DD3FC" stroke="#1D1E24" stroke-width="3.5"/>
+</svg>

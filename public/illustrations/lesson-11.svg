@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120" fill="none">
+  <!-- Kawaii Two Smiling Friends for Friends & Relationships -->
+  <!-- Left friend -->
+  <circle cx="40" cy="64" r="24" fill="#FDE047" stroke="#1D1E24" stroke-width="5"/>
+  <circle cx="33" cy="61" r="3.2" fill="#1D1E24"/>
+  <circle cx="47" cy="61" r="3.2" fill="#1D1E24"/>
+  <path d="M35 70 Q40 76 45 70" stroke="#1D1E24" stroke-width="3.8" stroke-linecap="round"/>
+  <!-- Right friend -->
+  <circle cx="80" cy="64" r="24" fill="#67E8F9" stroke="#1D1E24" stroke-width="5"/>
+  <circle cx="73" cy="61" r="3.2" fill="#1D1E24"/>
+  <circle cx="87" cy="61" r="3.2" fill="#1D1E24"/>
+  <path d="M75 70 Q80 76 85 70" stroke="#1D1E24" stroke-width="3.8" stroke-linecap="round"/>
+  <!-- Floating Heart between them -->
+  <path d="M60 40 C60 40 44 30 44 20 C44 14 48.5 10 54 10 C57 10 59 11.8 60 14 C61 11.8 63 10 66 10 C71.5 10 76 14 76 20 C76 30 60 40 60 40 Z" fill="#FB7185" stroke="#1D1E24" stroke-width="4.5" stroke-linejoin="round"/>
+</svg>

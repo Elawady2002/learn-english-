@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120" fill="none">
+  <!-- Kawaii Globe & Airplane for Travel, Transportation, Directions -->
+  <circle cx="58" cy="64" r="38" fill="#38BDF8" stroke="#1D1E24" stroke-width="5"/>
+  <path d="M36 46 C44 42 52 46 54 54 C56 62 46 68 42 74 C38 80 30 78 26 70" fill="#4ADE80" stroke="#1D1E24" stroke-width="4" stroke-linejoin="round"/>
+  <path d="M74 40 C84 44 92 54 90 66 C88 76 78 82 70 76 C66 72 68 62 72 56 Z" fill="#4ADE80" stroke="#1D1E24" stroke-width="4" stroke-linejoin="round"/>
+  <!-- Cute Plane -->
+  <path d="M76 22 L106 16 L96 42 L88 32 L76 22 Z" fill="#FFFFFF" stroke="#1D1E24" stroke-width="4.5" stroke-linejoin="round"/>
+  <circle cx="48" cy="64" r="3.4" fill="#1D1E24"/>
+  <circle cx="68" cy="64" r="3.4" fill="#1D1E24"/>
+  <path d="M53 72 Q58 77 63 72" stroke="#1D1E24" stroke-width="3.8" stroke-linecap="round"/>
+</svg>

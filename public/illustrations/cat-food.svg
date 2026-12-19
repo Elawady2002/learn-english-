@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120" fill="none">
+  <!-- Kawaii Coffee Cup + Croissant/Plate for Food, Restaurant, Bakery -->
+  <path d="M26 48 H84 V78 C84 92 72 102 55 102 C38 102 26 92 26 78 V48 Z" fill="#FEF3C7" stroke="#1D1E24" stroke-width="5" stroke-linejoin="round"/>
+  <path d="M84 56 H94 C101 56 106 61 106 68 C106 75 101 80 94 80 H84" stroke="#1D1E24" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M40 34 Q44 24 40 16" stroke="#FFFFFF" stroke-width="4.5" stroke-linecap="round"/>
+  <path d="M56 32 Q60 22 56 14" stroke="#FFFFFF" stroke-width="4.5" stroke-linecap="round"/>
+  <path d="M72 34 Q76 24 72 16" stroke="#FFFFFF" stroke-width="4.5" stroke-linecap="round"/>
+  <circle cx="44" cy="68" r="3.5" fill="#1D1E24"/>
+  <circle cx="66" cy="68" r="3.5" fill="#1D1E24"/>
+  <ellipse cx="37" cy="74" rx="4" ry="2.4" fill="#FB7185"/>
+  <ellipse cx="73" cy="74" rx="4" ry="2.4" fill="#FB7185"/>
+  <path d="M49 75 Q55 82 61 75" stroke="#1D1E24" stroke-width="4" stroke-linecap="round"/>
+</svg>
