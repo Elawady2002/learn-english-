@@ -3,52 +3,64 @@ import { AnimatePresence, motion } from "framer-motion";
 import {
   ArrowLeft,
   ArrowRight,
+  CheckCircle2,
   Eye,
   EyeOff,
+  Headphones,
+  Keyboard,
   Lightbulb,
+  Lock,
+  MessageCircle,
   Mic,
   MicOff,
   RotateCcw,
+  Trophy,
   Volume2,
   VolumeX,
 } from "lucide-react";
 import { soundEngine } from "../utils/soundEngine";
+import { SentenceIllustration } from "./SentenceIllustration";
+import { ConversationChallenge } from "./ConversationChallenge";
+import {
+  getFinalMasteryConversations,
+  getSectionConversation,
+} from "../data/conversations";
 
 const isTypable = (ch) => /[a-zA-Z0-9 ]/.test(ch);
 
 const CONTRACTIONS = {
-  "im": "i am",
-  "youre": "you are",
-  "hes": "he is",
-  "shes": "she is",
-  "its": "it is",
-  "were": "we are",
-  "theyre": "they are",
-  "whats": "what is",
-  "hows": "how is",
-  "wheres": "where is",
-  "thats": "that is",
-  "theres": "there is",
-  "dont": "do not",
-  "doesnt": "does not",
-  "didnt": "did not",
-  "cant": "can not",
-  "cannot": "can not",
-  "wont": "will not",
-  "wouldnt": "would not",
-  "couldnt": "could not",
-  "shouldnt": "should not",
-  "isnt": "is not",
-  "arent": "are not",
-  "havent": "have not",
-  "hasnt": "has not",
-  "ill": "i will",
-  "youll": "you will",
-  "id": "i would",
-  "ive": "i have",
-  "weve": "we have",
-  "youve": "you have",
-  "howve": "how have",
+  im: "i am",
+  youre: "you are",
+  hes: "he is",
+  shes: "she is",
+  its: "it is",
+  were: "we are",
+  theyre: "they are",
+  whats: "what is",
+  hows: "how is",
+  wheres: "where is",
+  thats: "that is",
+  theres: "there is",
+  dont: "do not",
+  doesnt: "does not",
+  didnt: "did not",
+  cant: "can not",
+  cannot: "can not",
+  wont: "will not",
+  wouldnt: "would not",
+  couldnt: "could not",
+  shouldnt: "should not",
+  isnt: "is not",
+  arent: "are not",
+  havent: "have not",
+  hasnt: "has not",
+  ill: "i will",
+  youll: "you will",
+  id: "i would",
+  ive: "i have",
+  weve: "we have",
+  youve: "you have",
+  howve: "how have",
 };
 
 function normalizeWords(text) {
@@ -63,12 +75,8 @@ function normalizeWords(text) {
 }
 
 function evaluateSpeech(targetText, spokenText) {
-  const targetTokens = targetText
-    .trim()
-    .split(/\s+/)
-    .filter(Boolean);
-  const spokenNorm = normalizeWords(spokenText);
-  const spokenSet = new Set(spokenNorm);
+  const targetTokens = targetText.trim().split(/\s+/).filter(Boolean);
+  const spokenSet = new Set(normalizeWords(spokenText));
 
   let matchedCount = 0;
   const words = targetTokens.map((raw) => {
@@ -95,8 +103,31 @@ const DEFAULT_THEME = {
   skipText: "#dbeafe",
 };
 
-export function PracticeArena({ lesson, onBack, onMarkCompleted }) {
+// Cycle training modes cleanly across sentences: Typing -> Listening -> Speaking
+function getSentenceMode(indexInSection) {
+  const mod = indexInSection % 3;
+  if (mod === 1) return "listening";
+  if (mod === 2) return "speaking";
+  return "typing";
+}
+
+export function PracticeArena({
+  lesson,
+  onBack,
+  completedIds = new Set(),
+  onMarkCompleted,
+  passedSections = new Set(),
+  onPassSection,
+  passedMasteryConvs = new Set(),
+  onPassMasteryConv,
+  isLessonMastered = false,
+}) {
   const theme = lesson.theme || DEFAULT_THEME;
+
+  // Stage mode: 'practice' | 'section-conv' | 'mastery-hub' | 'mastery-conv'
+  const [stage, setStage] = useState("practice");
+  const [activeConvSection, setActiveConvSection] = useState(null);
+  const [activeMasteryIdx, setActiveMasteryIdx] = useState(0);
 
   const [idx, setIdx] = useState(0);
   const [cursor, setCursor] = useState(0);
@@ -109,17 +140,13 @@ export function PracticeArena({ lesson, onBack, onMarkCompleted }) {
   const [slowMode, setSlowMode] = useState(false);
   const [sfxOn, setSfxOn] = useState(true);
   const [isSpeaking, setIsSpeaking] = useState(false);
-  const [lessonFinished, setLessonFinished] = useState(false);
-  const [stats, setStats] = useState({ correct: 0, wrong: 0 });
 
-  // Speech recognition state
   const [isListening, setIsListening] = useState(false);
-  const [speechStatus, setSpeechStatus] = useState(null); // { type: 'listening'|'result'|'error', transcript, score, passed, words, message }
+  const [speechStatus, setSpeechStatus] = useState(null);
 
   const mobileInputRef = useRef(null);
   const wrongTimerRef = useRef(null);
   const recognitionRef = useRef(null);
-  const sentence = lesson.sentences[idx];
 
   const sections = useMemo(() => {
     const map = new Map();
@@ -130,11 +157,60 @@ export function PracticeArena({ lesson, onBack, onMarkCompleted }) {
           titleAr: s.sectionAr,
           titleEn: s.sectionEn,
           firstIndex: i,
+          lastIndex: i,
+          items: [s],
         });
+      } else {
+        const entry = map.get(s.section);
+        entry.lastIndex = i;
+        entry.items.push(s);
       }
     });
     return Array.from(map.values());
   }, [lesson.sentences]);
+
+  const unlockedSectionCodes = useMemo(() => {
+    const set = new Set();
+    sections.forEach((sec, i) => {
+      if (i === 0) {
+        set.add(sec.code);
+      } else {
+        const prev = sections[i - 1];
+        if (passedSections.has(`${lesson.id}::${prev.code}`)) {
+          set.add(sec.code);
+        }
+      }
+    });
+    return set;
+  }, [sections, passedSections, lesson.id]);
+
+  const allSectionsPassed = useMemo(
+    () =>
+      sections.length > 0 &&
+      sections.every((sec) => passedSections.has(`${lesson.id}::${sec.code}`)),
+    [sections, passedSections, lesson.id]
+  );
+
+  const masteryConversations = useMemo(
+    () => getFinalMasteryConversations(lesson),
+    [lesson]
+  );
+
+  const passedMasteryCount = useMemo(() => {
+    let c = 0;
+    for (let i = 0; i < masteryConversations.length; i++) {
+      if (passedMasteryConvs.has(`${lesson.id}::${i}`)) c++;
+    }
+    return c;
+  }, [masteryConversations.length, passedMasteryConvs, lesson.id]);
+
+  const sentence = lesson.sentences[idx];
+  const currentSectionObj = sections.find((s) => s.code === sentence?.section);
+  const indexInSection = currentSectionObj
+    ? idx - currentSectionObj.firstIndex
+    : 0;
+  const currentMode = getSentenceMode(indexInSection);
+  const isLastInSection = currentSectionObj && idx === currentSectionObj.lastIndex;
 
   const { chars, wordGroups } = useMemo(() => {
     if (!sentence) return { chars: [], wordGroups: [] };
@@ -199,10 +275,13 @@ export function PracticeArena({ lesson, onBack, onMarkCompleted }) {
   };
 
   useEffect(() => {
-    if (!sentence) return;
+    if (!sentence || stage !== "practice") return;
     stopListening();
     setSpeechStatus(null);
     setWrongFlash(false);
+    // In listening mode, hide letters by default so user trains their ear!
+    setShowLetters(currentMode !== "listening");
+
     let first = 0;
     while (first < chars.length && !chars[first].typable) first++;
     setCursor(first);
@@ -213,7 +292,7 @@ export function PracticeArena({ lesson, onBack, onMarkCompleted }) {
     }, 120);
     return () => clearTimeout(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [idx, lesson.id]);
+  }, [idx, lesson.id, stage]);
 
   const toggleMicrophone = () => {
     if (isListening) {
@@ -257,8 +336,10 @@ export function PracticeArena({ lesson, onBack, onMarkCompleted }) {
             interim += t;
           }
         }
-        const combined = (finalTranscript + interim).trim();
-        setSpeechStatus({ type: "listening", transcript: combined });
+        setSpeechStatus({
+          type: "listening",
+          transcript: (finalTranscript + interim).trim(),
+        });
       };
 
       rec.onerror = (event) => {
@@ -281,11 +362,7 @@ export function PracticeArena({ lesson, onBack, onMarkCompleted }) {
         if (!spoken || !sentence) return;
 
         const res = evaluateSpeech(sentence.en, spoken);
-        setSpeechStatus({
-          type: "result",
-          transcript: spoken,
-          ...res,
-        });
+        setSpeechStatus({ type: "result", transcript: spoken, ...res });
 
         if (res.passed) {
           setCursor(chars.length);
@@ -312,13 +389,12 @@ export function PracticeArena({ lesson, onBack, onMarkCompleted }) {
   };
 
   const handleChar = (key) => {
-    if (lessonFinished || done || !sentence) return;
+    if (stage !== "practice" || done || !sentence) return;
     const expected = chars[cursor];
     if (!expected) return;
 
     if (key.toLowerCase() === expected.char.toLowerCase()) {
       setWrongFlash(false);
-      setStats((s) => ({ ...s, correct: s.correct + 1 }));
       soundEngine.playKey(expected.isSpace);
 
       let next = cursor + 1;
@@ -331,7 +407,6 @@ export function PracticeArena({ lesson, onBack, onMarkCompleted }) {
         soundEngine.playSuccess();
       }
     } else {
-      setStats((s) => ({ ...s, wrong: s.wrong + 1 }));
       soundEngine.playError();
       setShakeTick((t) => t + 1);
       setWrongFlash(true);
@@ -340,16 +415,26 @@ export function PracticeArena({ lesson, onBack, onMarkCompleted }) {
     }
   };
 
+  const canAdvanceCurrent =
+    done || (sentence && completedIds.has(sentence.id));
+
   const goNext = () => {
+    if (!canAdvanceCurrent) return;
+    if (isLastInSection && currentSectionObj) {
+      // Trigger Section Mini-Conversation to unlock the next section!
+      setActiveConvSection(currentSectionObj);
+      setStage("section-conv");
+      return;
+    }
     if (idx + 1 < lesson.sentences.length) {
       setIdx(idx + 1);
-    } else {
-      setLessonFinished(true);
     }
   };
 
   const goPrev = () => {
-    if (idx > 0) setIdx(idx - 1);
+    if (currentSectionObj && idx > currentSectionObj.firstIndex) {
+      setIdx(idx - 1);
+    }
   };
 
   const restartSentence = () => {
@@ -357,10 +442,12 @@ export function PracticeArena({ lesson, onBack, onMarkCompleted }) {
     while (first < chars.length && !chars[first].typable) first++;
     setCursor(first);
     setDone(false);
+    setSpeechStatus(null);
     playCurrentAudio();
   };
 
   useEffect(() => {
+    if (stage !== "practice") return;
     const onKeyDown = (e) => {
       if (e.metaKey || e.ctrlKey || e.altKey) return;
       if (e.key === "ArrowLeft") {
@@ -380,10 +467,7 @@ export function PracticeArena({ lesson, onBack, onMarkCompleted }) {
       }
       if (e.key === "Enter") {
         e.preventDefault();
-        if (lessonFinished) {
-          setLessonFinished(false);
-          setIdx(0);
-        } else if (done) {
+        if (canAdvanceCurrent) {
           goNext();
         } else {
           playCurrentAudio();
@@ -409,10 +493,14 @@ export function PracticeArena({ lesson, onBack, onMarkCompleted }) {
       100
   );
 
-  const accuracy =
-    stats.correct + stats.wrong === 0
-      ? 100
-      : Math.round((stats.correct / (stats.correct + stats.wrong)) * 100);
+  const sectionConversation = useMemo(() => {
+    if (!activeConvSection) return null;
+    return getSectionConversation(
+      lesson,
+      activeConvSection.code,
+      activeConvSection.items
+    );
+  }, [activeConvSection, lesson]);
 
   return (
     <div
@@ -436,13 +524,14 @@ export function PracticeArena({ lesson, onBack, onMarkCompleted }) {
         }}
       />
 
-      {/* Top Editorial Bar — Dynamic Per-Lesson Theme */}
+      {/* Top Editorial Bar — Strict Sequential Section Pills */}
       <header className="mx-auto flex w-full max-w-5xl flex-col gap-4 px-5 pt-6 sm:px-8">
         <div className="flex items-center justify-between gap-4">
           <button
             type="button"
             onClick={() => {
               soundEngine.stopVoice();
+              stopListening();
               onBack();
             }}
             aria-label="Back to lessons"
@@ -480,7 +569,7 @@ export function PracticeArena({ lesson, onBack, onMarkCompleted }) {
           </button>
         </div>
 
-        {/* Dynamic Book-Banner Header + Section Switcher */}
+        {/* Dynamic Book-Banner Header + Locked/Unlocked Section Switcher */}
         <div
           className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-white/10 px-4 py-3"
           style={{ backgroundColor: theme.surfaceBg }}
@@ -496,471 +585,650 @@ export function PracticeArena({ lesson, onBack, onMarkCompleted }) {
                 {lesson.titleEn}
               </h2>
               <p className="font-ar text-xs font-semibold text-white/70" dir="rtl">
-                {sentence?.sectionAr}
+                {stage === "mastery-hub" || stage === "mastery-conv"
+                  ? "اختبار إتقان الدرس: 10 محادثات شاملة"
+                  : sentence?.sectionAr}
               </p>
             </div>
           </div>
 
           <div className="flex flex-wrap items-center gap-1.5">
             {sections.map((sec) => {
-              const isCurrent = sentence?.section === sec.code;
+              const isUnlocked = unlockedSectionCodes.has(sec.code);
+              const isPassed = passedSections.has(`${lesson.id}::${sec.code}`);
+              const isCurrent =
+                stage === "practice" && sentence?.section === sec.code;
+
               return (
                 <button
                   key={sec.code}
                   type="button"
-                  onClick={() => setIdx(sec.firstIndex)}
-                  className="cursor-pointer rounded-xl px-3 py-1.5 text-xs font-bold transition hover:brightness-110"
+                  disabled={!isUnlocked}
+                  onClick={() => {
+                    if (!isUnlocked) return;
+                    setStage("practice");
+                    setIdx(sec.firstIndex);
+                  }}
+                  className={`inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-bold transition ${
+                    isUnlocked
+                      ? "cursor-pointer hover:brightness-110"
+                      : "cursor-not-allowed opacity-40"
+                  }`}
                   style={
                     isCurrent
                       ? { backgroundColor: lesson.color, color: "#ffffff" }
-                      : { backgroundColor: theme.pageBg, color: "rgba(255,255,255,0.72)" }
+                      : {
+                          backgroundColor: theme.pageBg,
+                          color: "rgba(255,255,255,0.78)",
+                        }
                   }
                 >
-                  {sec.code} · {sec.titleEn}
+                  {!isUnlocked ? (
+                    <Lock className="h-3 w-3" />
+                  ) : isPassed ? (
+                    <CheckCircle2 className="h-3 w-3 text-[#4ade80]" />
+                  ) : null}
+                  <span>
+                    {sec.code} · {sec.titleEn}
+                  </span>
                 </button>
               );
             })}
+
+            {/* Final 10-Conversations Mastery Pill */}
+            <button
+              type="button"
+              disabled={!allSectionsPassed}
+              onClick={() => allSectionsPassed && setStage("mastery-hub")}
+              className={`font-ar inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-extrabold transition ${
+                allSectionsPassed
+                  ? "cursor-pointer hover:brightness-110"
+                  : "cursor-not-allowed opacity-40"
+              }`}
+              style={
+                stage === "mastery-hub" || stage === "mastery-conv"
+                  ? { backgroundColor: lesson.color, color: "#ffffff" }
+                  : {
+                      backgroundColor: theme.pageBg,
+                      color: isLessonMastered ? "#4ade80" : "#fde047",
+                    }
+              }
+            >
+              {allSectionsPassed ? (
+                <Trophy className="h-3.5 w-3.5" />
+              ) : (
+                <Lock className="h-3 w-3" />
+              )}
+              <span>10 محادثات ({passedMasteryCount}/10)</span>
+            </button>
           </div>
         </div>
       </header>
 
-      {/* Main Typing Stage */}
+      {/* MAIN AREA */}
       <main
-        onClick={() => mobileInputRef.current?.focus()}
-        className="mx-auto flex w-full max-w-4xl flex-1 flex-col items-center justify-center px-5 py-8 text-center"
+        onClick={() => stage === "practice" && mobileInputRef.current?.focus()}
+        className="mx-auto flex w-full max-w-4xl flex-1 flex-col items-center justify-center px-5 py-6 text-center"
       >
-        <AnimatePresence mode="wait">
+        {/* STAGE 1: SECTION MINI-CONVERSATION */}
+        {stage === "section-conv" && sectionConversation && activeConvSection && (
+          <ConversationChallenge
+            conversation={sectionConversation}
+            theme={theme}
+            accentColor={lesson.color}
+            badgeText={`اختبار الجزء ${activeConvSection.code}`}
+            onCancel={() => setStage("practice")}
+            onPass={() => {
+              onPassSection(lesson.id, activeConvSection.code);
+              const secPos = sections.findIndex(
+                (s) => s.code === activeConvSection.code
+              );
+              if (secPos >= 0 && secPos + 1 < sections.length) {
+                setStage("practice");
+                setIdx(sections[secPos + 1].firstIndex);
+              } else {
+                // Finished last section -> unlock 10 Final Mastery Conversations!
+                setStage("mastery-hub");
+              }
+            }}
+          />
+        )}
+
+        {/* STAGE 2: 10 FINAL MASTERY CONVERSATIONS HUB */}
+        {stage === "mastery-hub" && (
           <motion.div
-            key={sentence?.id}
-            initial={{ opacity: 0, y: 14 }}
+            initial={{ opacity: 0, y: 12 }}
             animate={{ opacity: 1, y: 0 }}
-            exit={{ opacity: 0, y: -12 }}
-            transition={{ duration: 0.2 }}
-            className="flex w-full flex-col items-center gap-7"
+            className="w-full max-w-3xl rounded-3xl border border-white/10 p-6 text-right"
+            style={{ backgroundColor: theme.surfaceBg }}
+            dir="rtl"
           >
-            {sentence?.tag && (
-              <span
-                className="font-ar rounded-full border border-white/10 px-4 py-1 text-xs font-bold"
-                style={{
-                  backgroundColor: theme.surfaceBg,
-                  color: theme.translationBg,
-                }}
-              >
-                {sentence.tag}
-              </span>
-            )}
-
-            {/* Large Editorial Sentence */}
-            <motion.div
-              key={`shake-${shakeTick}`}
-              animate={shakeTick > 0 ? { x: [0, -7, 7, -4, 4, 0] } : {}}
-              transition={{ duration: 0.24 }}
-              className="flex max-w-4xl flex-wrap items-baseline justify-center gap-y-3 text-4xl font-extrabold leading-[1.35] tracking-tight sm:text-5xl md:text-6xl"
-            >
-              {wordGroups.map((group, gIdx) =>
-                group.isSpace ? (
-                  <span
-                    key={`sp-${gIdx}`}
-                    className="relative inline-block w-[0.36em]"
-                  >
-                    &nbsp;
-                    {!done && group.items[0].index === cursor && (
-                      <motion.span
-                        layoutId="typing-cursor"
-                        className="absolute inset-x-0.5 -bottom-1.5 h-1.5 rounded-full"
-                        style={{ backgroundColor: lesson.color }}
-                      />
-                    )}
-                  </span>
-                ) : (
-                  <span
-                    key={`wg-${gIdx}`}
-                    className="inline-flex items-baseline whitespace-nowrap"
-                  >
-                    {group.items.map((item) => {
-                      const isTyped = item.index < cursor || done;
-                      const isCurrent = !done && item.index === cursor;
-                      const isHidden = !showLetters && item.typable && !isTyped;
-                      const isWrongCurrent = isCurrent && wrongFlash;
-
-                      return (
-                        <motion.span
-                          key={item.index}
-                          animate={
-                            isTyped && item.typable
-                              ? { scale: [1, 1.14, 1] }
-                              : { scale: 1 }
-                          }
-                          transition={{ duration: 0.14 }}
-                          className={`relative inline-block transition-colors duration-100 ${
-                            isWrongCurrent
-                              ? "text-[#f87171]"
-                              : !item.typable
-                              ? done
-                                ? "text-[#4ade80]"
-                                : "text-[#faf6f0]"
-                              : isTyped
-                              ? "text-[#4ade80]"
-                              : isHidden
-                              ? "text-transparent"
-                              : "text-white/30"
-                          }`}
-                        >
-                          {item.char}
-                          {isHidden && (
-                            <span
-                              className="absolute inset-x-1 bottom-1 h-1 rounded-full opacity-50"
-                              style={{
-                                backgroundColor: isWrongCurrent
-                                  ? "#ef4444"
-                                  : lesson.color,
-                              }}
-                            />
-                          )}
-                          {isCurrent && (
-                            <motion.span
-                              layoutId="typing-cursor"
-                              transition={{
-                                type: "spring",
-                                stiffness: 520,
-                                damping: 32,
-                              }}
-                              className="absolute inset-x-0 -bottom-1.5 h-1.5 rounded-full"
-                              style={{
-                                backgroundColor: isWrongCurrent
-                                  ? "#ef4444"
-                                  : lesson.color,
-                              }}
-                            />
-                          )}
-                        </motion.span>
-                      );
-                    })}
-                  </span>
-                )
-              )}
-            </motion.div>
-
-            {/* High-Contrast Lesson-Tinted Arabic Translation Card */}
-            <AnimatePresence>
-              {showArabic && (
-                <motion.div
-                  initial={{ opacity: 0, y: 6 }}
-                  animate={{ opacity: 1, y: 0 }}
-                  exit={{ opacity: 0, y: -6 }}
-                  dir="rtl"
-                  className="flex flex-col items-center gap-2.5 rounded-2xl border-2 px-8 py-4"
-                  style={{
-                    backgroundColor: theme.translationBg,
-                    color: theme.translationText,
-                    borderColor: lesson.color,
-                  }}
-                >
-                  <p className="font-ar text-xl font-extrabold leading-relaxed sm:text-2xl">
-                    {sentence?.ar}
-                  </p>
-                  {sentence?.tip && (
-                    <div
-                      className="font-ar inline-flex items-center gap-1.5 rounded-lg px-3 py-1 text-xs font-bold text-white"
-                      style={{ backgroundColor: lesson.color }}
-                    >
-                      <Lightbulb className="h-3.5 w-3.5" />
-                      <span>خلي بالك: {sentence.tip}</span>
-                    </div>
-                  )}
-                </motion.div>
-              )}
-            </AnimatePresence>
-
-            {/* Live Speech Recognition Pronunciation Feedback */}
-            <AnimatePresence>
-              {speechStatus && (
-                <motion.div
-                  initial={{ opacity: 0, y: 8 }}
-                  animate={{ opacity: 1, y: 0 }}
-                  exit={{ opacity: 0, y: -6 }}
-                  className="flex max-w-xl flex-col items-center gap-2 rounded-2xl border px-5 py-3 text-sm"
-                  style={{
-                    backgroundColor: theme.surfaceBg,
-                    borderColor:
-                      speechStatus.type === "result"
-                        ? speechStatus.passed
-                          ? "#22c55e"
-                          : "#ef4444"
-                        : speechStatus.type === "error"
-                        ? "#ef4444"
-                        : lesson.color,
-                  }}
-                >
-                  {speechStatus.type === "listening" && (
-                    <div className="flex items-center gap-2.5" dir="rtl">
-                      <span className="h-2.5 w-2.5 animate-ping rounded-full bg-red-500" />
-                      <span className="font-ar font-bold text-white">
-                        {speechStatus.transcript
-                          ? `سمعتك بتقول: "${speechStatus.transcript}"`
-                          : "اتكلم دلوقتي وانطق الجملة بالإنجليزي..."}
-                      </span>
-                    </div>
-                  )}
-
-                  {speechStatus.type === "error" && (
-                    <p className="font-ar font-bold text-red-400" dir="rtl">
-                      {speechStatus.message}
-                    </p>
-                  )}
-
-                  {speechStatus.type === "result" && (
-                    <>
-                      <div className="flex items-center gap-2" dir="rtl">
-                        <span
-                          className={`font-ar font-extrabold ${
-                            speechStatus.passed
-                              ? "text-[#4ade80]"
-                              : "text-[#f87171]"
-                          }`}
-                        >
-                          {speechStatus.passed
-                            ? `نطق ممتاز! ✓ (${speechStatus.score}%)`
-                            : `حاول تاني (${speechStatus.score}%)`}
-                        </span>
-                      </div>
-                      <div className="flex flex-wrap justify-center gap-1.5 text-base font-extrabold">
-                        {speechStatus.words.map((w, wi) => (
-                          <span
-                            key={wi}
-                            className={
-                              w.matched ? "text-[#4ade80]" : "text-[#f87171]"
-                            }
-                          >
-                            {w.text}
-                          </span>
-                        ))}
-                      </div>
-                      <p className="text-xs text-white/60">
-                        You said: &ldquo;{speechStatus.transcript}&rdquo;
-                      </p>
-                    </>
-                  )}
-                </motion.div>
-              )}
-            </AnimatePresence>
-          </motion.div>
-        </AnimatePresence>
-      </main>
-
-      {/* Dynamic Theme-Matched Bottom Control Dock */}
-      <footer className="mx-auto w-full max-w-5xl px-5 pb-7 sm:px-8">
-        <div
-          className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-white/10 px-4 py-3"
-          style={{ backgroundColor: theme.surfaceBg }}
-        >
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={() => playCurrentAudio()}
-              title="Listen (→)"
-              className="inline-flex h-11 cursor-pointer items-center gap-2 rounded-xl px-4 text-xs font-extrabold text-white transition hover:brightness-110"
-              style={{
-                backgroundColor: isSpeaking ? lesson.color : theme.controlBg,
-              }}
-            >
-              <Volume2 className={`h-4 w-4 ${isSpeaking ? "animate-pulse" : ""}`} />
-              <span>→</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setShowLetters((v) => !v)}
-              title="Show / Hide letters (←)"
-              className="inline-flex h-11 cursor-pointer items-center gap-2 rounded-xl px-3.5 text-xs font-bold transition hover:brightness-110"
-              style={
-                showLetters
-                  ? { backgroundColor: theme.controlBg, color: "#ffffff" }
-                  : { backgroundColor: theme.translationBg, color: theme.translationText }
-              }
-            >
-              {showLetters ? <Eye className="h-4 w-4" /> : <EyeOff className="h-4 w-4" />}
-              <span>←</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => {
-                const next = !slowMode;
-                setSlowMode(next);
-                playCurrentAudio(next);
-              }}
-              title="Audio speed"
-              className="inline-flex h-11 cursor-pointer items-center rounded-xl px-3.5 text-xs font-extrabold transition hover:brightness-110"
-              style={
-                slowMode
-                  ? { backgroundColor: theme.translationBg, color: theme.translationText }
-                  : { backgroundColor: theme.controlBg, color: "rgba(255,255,255,0.8)" }
-              }
-            >
-              {slowMode ? "0.75x" : "1x"}
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setShowArabic((v) => !v)}
-              title="Arabic translation (Tab)"
-              className="font-ar inline-flex h-11 cursor-pointer items-center rounded-xl px-3.5 text-sm font-extrabold transition hover:brightness-110"
-              style={
-                showArabic
-                  ? { backgroundColor: theme.translationBg, color: theme.translationText }
-                  : { backgroundColor: theme.controlBg, color: "rgba(255,255,255,0.75)" }
-              }
-            >
-              ع
-            </button>
-
-            <button
-              type="button"
-              onClick={toggleMicrophone}
-              title="Speak & check pronunciation"
-              aria-label="Speak and check pronunciation"
-              className={`inline-flex h-11 cursor-pointer items-center gap-2 rounded-xl px-3.5 text-xs font-extrabold transition hover:brightness-110 ${
-                isListening ? "animate-pulse text-white ring-2 ring-red-400" : "text-white"
-              }`}
-              style={{
-                backgroundColor: isListening ? "#dc2626" : theme.controlBg,
-              }}
-            >
-              {isListening ? (
-                <MicOff className="h-4 w-4" />
-              ) : (
-                <Mic className="h-4 w-4" />
-              )}
-              <span className="font-ar hidden sm:inline">
-                {isListening ? "بيسمع..." : "انطق"}
-              </span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setSfxOn((v) => !v)}
-              title="Keyboard sounds"
-              className="inline-flex h-11 w-11 cursor-pointer items-center justify-center rounded-xl text-white/80 transition hover:text-white"
-              style={{ backgroundColor: theme.controlBg }}
-            >
-              {sfxOn ? <Volume2 className="h-4 w-4" /> : <VolumeX className="h-4 w-4 opacity-50" />}
-            </button>
-          </div>
-
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={goPrev}
-              disabled={idx === 0}
-              aria-label="Previous"
-              className="inline-flex h-11 w-11 cursor-pointer items-center justify-center rounded-xl text-white transition hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-30"
-              style={{ backgroundColor: theme.controlBg }}
-            >
-              <ArrowLeft className="h-4 w-4" />
-            </button>
-
-            <button
-              type="button"
-              onClick={goNext}
-              className="inline-flex h-11 cursor-pointer items-center gap-2 rounded-xl px-6 text-sm font-extrabold transition hover:brightness-110"
-              style={
-                done
-                  ? { backgroundColor: lesson.color, color: "#ffffff" }
-                  : { backgroundColor: theme.skipBg, color: theme.skipText }
-              }
-            >
-              <span className="font-ar">{done ? "التالي" : "تخطّي"}</span>
-              <ArrowRight className="h-4 w-4" />
-            </button>
-          </div>
-        </div>
-      </footer>
-
-      {/* Flat Book-Styled Completion Dialog */}
-      <AnimatePresence>
-        {lessonFinished && (
-          <motion.div
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-5"
-          >
-            <motion.div
-              initial={{ scale: 0.94, y: 12 }}
-              animate={{ scale: 1, y: 0 }}
-              className="w-full max-w-md overflow-hidden rounded-3xl text-center"
-              style={{
-                backgroundColor: theme.translationBg,
-                color: theme.translationText,
-              }}
-              dir="rtl"
-            >
-              <div
-                className="flex flex-col items-center px-6 py-6 text-white"
-                style={{ backgroundColor: lesson.color }}
-              >
-                <img
-                  src={lesson.illustration}
-                  alt={lesson.titleEn}
-                  className="h-20 w-20 object-contain"
-                />
-                <h3 className="font-ar mt-3 text-xl font-extrabold">
-                  خلّصت الدرس!
+            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/10 pb-4">
+              <div>
+                <h3 className="font-ar text-xl font-extrabold text-white">
+                  اختبار إتقان الدرس — 10 محادثات عملية
                 </h3>
-                <p className="mt-0.5 text-sm font-semibold text-white/90">
-                  {lesson.titleEn}
+                <p className="font-ar mt-1 text-xs font-semibold text-white/70">
+                  أنهِ الـ 10 محادثات بنسبة 80% على الأقل عشان تفتح الدرس اللي بعده!
                 </p>
               </div>
+              <span
+                className="font-ar rounded-xl px-4 py-2 text-sm font-extrabold text-white tabular-nums"
+                style={{ backgroundColor: lesson.color }}
+              >
+                {passedMasteryCount} / 10 مكتمل
+              </span>
+            </div>
 
-              <div className="p-6">
-                <div className="grid grid-cols-2 gap-3">
-                  <div className="rounded-2xl bg-black/5 p-4">
-                    <div
-                      className="text-2xl font-extrabold"
-                      style={{ color: lesson.color }}
-                    >
-                      {accuracy}%
-                    </div>
-                    <div className="font-ar mt-1 text-xs font-bold opacity-75">
-                      دقة الكتابة
-                    </div>
-                  </div>
-                  <div className="rounded-2xl bg-black/5 p-4">
-                    <div className="text-2xl font-extrabold">
-                      {lesson.sentences.length}
-                    </div>
-                    <div className="font-ar mt-1 text-xs font-bold opacity-75">
-                      جملة
-                    </div>
-                  </div>
-                </div>
-
-                <div className="mt-5 flex gap-3">
+            <div className="mt-5 grid grid-cols-1 gap-3 sm:grid-cols-2">
+              {masteryConversations.map((conv, cIdx) => {
+                const isDone = passedMasteryConvs.has(`${lesson.id}::${cIdx}`);
+                const isUnlocked =
+                  cIdx === 0 ||
+                  passedMasteryConvs.has(`${lesson.id}::${cIdx - 1}`);
+                return (
                   <button
+                    key={conv.id}
                     type="button"
+                    disabled={!isUnlocked}
                     onClick={() => {
-                      setLessonFinished(false);
-                      setIdx(0);
+                      setActiveMasteryIdx(cIdx);
+                      setStage("mastery-conv");
                     }}
-                    className="font-ar flex-1 cursor-pointer rounded-xl py-3 text-sm font-extrabold text-white"
-                    style={{ backgroundColor: lesson.color }}
+                    className={`flex items-center justify-between gap-3 rounded-2xl border p-4 text-right transition ${
+                      isUnlocked
+                        ? "cursor-pointer hover:brightness-110"
+                        : "cursor-not-allowed opacity-40"
+                    }`}
+                    style={{
+                      backgroundColor: theme.pageBg,
+                      borderColor: isDone ? "#4ade80" : "rgba(255,255,255,0.08)",
+                    }}
                   >
-                    إعادة
+                    <div className="min-w-0">
+                      <p className="font-ar text-sm font-extrabold text-white">
+                        {conv.titleAr}
+                      </p>
+                      <p className="mt-0.5 text-xs font-semibold text-white/60" dir="ltr">
+                        {conv.titleEn}
+                      </p>
+                    </div>
+                    <div className="shrink-0">
+                      {isDone ? (
+                        <CheckCircle2 className="h-5 w-5 text-[#4ade80]" />
+                      ) : isUnlocked ? (
+                        <MessageCircle
+                          className="h-5 w-5"
+                          style={{ color: lesson.color }}
+                        />
+                      ) : (
+                        <Lock className="h-4 w-4 text-white/50" />
+                      )}
+                    </div>
                   </button>
-                  <button
-                    type="button"
-                    onClick={onBack}
-                    className="font-ar flex-1 cursor-pointer rounded-xl bg-black/10 py-3 text-sm font-extrabold"
-                  >
-                    الدروس
-                  </button>
-                </div>
+                );
+              })}
+            </div>
+
+            {isLessonMastered && (
+              <div className="mt-5 flex items-center justify-between rounded-2xl bg-emerald-500/20 px-5 py-4">
+                <p className="font-ar text-sm font-extrabold text-[#4ade80]">
+                  مبروك! أتقنت الدرس بالكامل واتفتحلك الدرس اللي بعده 🎉
+                </p>
+                <button
+                  type="button"
+                  onClick={onBack}
+                  className="font-ar cursor-pointer rounded-xl bg-emerald-500 px-5 py-2 text-xs font-extrabold text-white"
+                >
+                  ارجع للدروس
+                </button>
               </div>
-            </motion.div>
+            )}
           </motion.div>
         )}
-      </AnimatePresence>
+
+        {/* STAGE 3: ACTIVE MASTERY CONVERSATION (1..10) */}
+        {stage === "mastery-conv" && masteryConversations[activeMasteryIdx] && (
+          <ConversationChallenge
+            conversation={masteryConversations[activeMasteryIdx]}
+            theme={theme}
+            accentColor={lesson.color}
+            badgeText={`محادثة ${activeMasteryIdx + 1} من 10`}
+            onCancel={() => setStage("mastery-hub")}
+            onPass={() => {
+              onPassMasteryConv(
+                lesson.id,
+                activeMasteryIdx,
+                masteryConversations.length
+              );
+              if (activeMasteryIdx + 1 < masteryConversations.length) {
+                setActiveMasteryIdx(activeMasteryIdx + 1);
+              } else {
+                setStage("mastery-hub");
+              }
+            }}
+          />
+        )}
+
+        {/* STAGE 4: MAIN SENTENCE TRAINING (Typing + Listening + Speaking) */}
+        {stage === "practice" && (
+          <AnimatePresence mode="wait">
+            <motion.div
+              key={sentence?.id}
+              initial={{ opacity: 0, y: 14 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -12 }}
+              transition={{ duration: 0.2 }}
+              className="flex w-full flex-col items-center gap-6"
+            >
+              {/* Mode Pill + Tag */}
+              <div className="flex flex-wrap items-center justify-center gap-2" dir="rtl">
+                <span
+                  className="font-ar inline-flex items-center gap-1.5 rounded-full px-3.5 py-1 text-xs font-extrabold text-white"
+                  style={{ backgroundColor: lesson.color }}
+                >
+                  {currentMode === "listening" ? (
+                    <>
+                      <Headphones className="h-3.5 w-3.5" />
+                      <span>استماع وكتابة</span>
+                    </>
+                  ) : currentMode === "speaking" ? (
+                    <>
+                      <Mic className="h-3.5 w-3.5" />
+                      <span>نطق بالميكروفون (أو كتابة)</span>
+                    </>
+                  ) : (
+                    <>
+                      <Keyboard className="h-3.5 w-3.5" />
+                      <span>كتابة وتدريب</span>
+                    </>
+                  )}
+                </span>
+
+                {sentence?.tag && (
+                  <span
+                    className="font-ar rounded-full border border-white/10 px-3.5 py-1 text-xs font-bold"
+                    style={{
+                      backgroundColor: theme.surfaceBg,
+                      color: theme.translationBg,
+                    }}
+                  >
+                    {sentence.tag}
+                  </span>
+                )}
+              </div>
+
+              {/* TOP MEANING BLOCK: Transparent Semantic Illustration + Clear Arabic Translation ABOVE English */}
+              <AnimatePresence>
+                {showArabic && (
+                  <motion.div
+                    initial={{ opacity: 0, y: -6 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    exit={{ opacity: 0, y: -6 }}
+                    dir="rtl"
+                    className="flex flex-col items-center gap-2"
+                  >
+                    <div className="flex items-center justify-center gap-3.5">
+                      <SentenceIllustration
+                        en={sentence?.en}
+                        sectionEn={sentence?.sectionEn}
+                        className="h-14 w-14 shrink-0"
+                      />
+                      <p
+                        className="font-ar text-xl font-extrabold leading-relaxed sm:text-2xl"
+                        style={{ color: theme.translationBg }}
+                      >
+                        {sentence?.ar}
+                      </p>
+                    </div>
+                    {sentence?.tip && (
+                      <div
+                        className="font-ar inline-flex items-center gap-1.5 rounded-lg px-3 py-1 text-xs font-bold text-white"
+                        style={{ backgroundColor: lesson.color }}
+                      >
+                        <Lightbulb className="h-3.5 w-3.5" />
+                        <span>خلي بالك: {sentence.tip}</span>
+                      </div>
+                    )}
+                  </motion.div>
+                )}
+              </AnimatePresence>
+
+              {/* Large Editorial English Typing Sentence */}
+              <motion.div
+                key={`shake-${shakeTick}`}
+                animate={shakeTick > 0 ? { x: [0, -7, 7, -4, 4, 0] } : {}}
+                transition={{ duration: 0.24 }}
+                className="flex max-w-4xl flex-wrap items-baseline justify-center gap-y-3 text-4xl font-extrabold leading-[1.35] tracking-tight sm:text-5xl md:text-6xl"
+              >
+                {wordGroups.map((group, gIdx) =>
+                  group.isSpace ? (
+                    <span
+                      key={`sp-${gIdx}`}
+                      className="relative inline-block w-[0.36em]"
+                    >
+                      &nbsp;
+                      {!done && group.items[0].index === cursor && (
+                        <motion.span
+                          layoutId="typing-cursor"
+                          className="absolute inset-x-0.5 -bottom-1.5 h-1.5 rounded-full"
+                          style={{
+                            backgroundColor: wrongFlash ? "#ef4444" : lesson.color,
+                          }}
+                        />
+                      )}
+                    </span>
+                  ) : (
+                    <span
+                      key={`wg-${gIdx}`}
+                      className="inline-flex items-baseline whitespace-nowrap"
+                    >
+                      {group.items.map((item) => {
+                        const isTyped = item.index < cursor || done;
+                        const isCurrent = !done && item.index === cursor;
+                        const isHidden = !showLetters && item.typable && !isTyped;
+                        const isWrongCurrent = isCurrent && wrongFlash;
+
+                        return (
+                          <motion.span
+                            key={item.index}
+                            animate={
+                              isTyped && item.typable
+                                ? { scale: [1, 1.14, 1] }
+                                : { scale: 1 }
+                            }
+                            transition={{ duration: 0.14 }}
+                            className={`relative inline-block transition-colors duration-100 ${
+                              isWrongCurrent
+                                ? "text-[#f87171]"
+                                : !item.typable
+                                ? done
+                                  ? "text-[#4ade80]"
+                                  : "text-[#faf6f0]"
+                                : isTyped
+                                ? "text-[#4ade80]"
+                                : isHidden
+                                ? "text-transparent"
+                                : "text-white/30"
+                            }`}
+                          >
+                            {item.char}
+                            {isHidden && (
+                              <span
+                                className="absolute inset-x-1 bottom-1 h-1 rounded-full opacity-55"
+                                style={{
+                                  backgroundColor: isWrongCurrent
+                                    ? "#ef4444"
+                                    : lesson.color,
+                                }}
+                              />
+                            )}
+                            {isCurrent && (
+                              <motion.span
+                                layoutId="typing-cursor"
+                                transition={{
+                                  type: "spring",
+                                  stiffness: 520,
+                                  damping: 32,
+                                }}
+                                className="absolute inset-x-0 -bottom-1.5 h-1.5 rounded-full"
+                                style={{
+                                  backgroundColor: isWrongCurrent
+                                    ? "#ef4444"
+                                    : lesson.color,
+                                }}
+                              />
+                            )}
+                          </motion.span>
+                        );
+                      })}
+                    </span>
+                  )
+                )}
+              </motion.div>
+
+              {/* Live Speech Recognition Pronunciation Feedback */}
+              <AnimatePresence>
+                {speechStatus && (
+                  <motion.div
+                    initial={{ opacity: 0, y: 8 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    exit={{ opacity: 0, y: -6 }}
+                    className="flex max-w-xl flex-col items-center gap-2 rounded-2xl border px-5 py-3 text-sm"
+                    style={{
+                      backgroundColor: theme.surfaceBg,
+                      borderColor:
+                        speechStatus.type === "result"
+                          ? speechStatus.passed
+                            ? "#22c55e"
+                            : "#ef4444"
+                          : speechStatus.type === "error"
+                          ? "#ef4444"
+                          : lesson.color,
+                    }}
+                  >
+                    {speechStatus.type === "listening" && (
+                      <div className="flex items-center gap-2.5" dir="rtl">
+                        <span className="h-2.5 w-2.5 animate-ping rounded-full bg-red-500" />
+                        <span className="font-ar font-bold text-white">
+                          {speechStatus.transcript
+                            ? `سمعتك بتقول: "${speechStatus.transcript}"`
+                            : "اتكلم دلوقتي وانطق الجملة بالإنجليزي..."}
+                        </span>
+                      </div>
+                    )}
+
+                    {speechStatus.type === "error" && (
+                      <p className="font-ar font-bold text-red-400" dir="rtl">
+                        {speechStatus.message}
+                      </p>
+                    )}
+
+                    {speechStatus.type === "result" && (
+                      <>
+                        <div className="flex items-center gap-2" dir="rtl">
+                          <span
+                            className={`font-ar font-extrabold ${
+                              speechStatus.passed
+                                ? "text-[#4ade80]"
+                                : "text-[#f87171]"
+                            }`}
+                          >
+                            {speechStatus.passed
+                              ? `نطق ممتاز! ✓ (${speechStatus.score}%)`
+                              : `حاول تاني (${speechStatus.score}%)`}
+                          </span>
+                        </div>
+                        <div className="flex flex-wrap justify-center gap-1.5 text-base font-extrabold">
+                          {speechStatus.words.map((w, wi) => (
+                            <span
+                              key={wi}
+                              className={
+                                w.matched ? "text-[#4ade80]" : "text-[#f87171]"
+                              }
+                            >
+                              {w.text}
+                            </span>
+                          ))}
+                        </div>
+                        <p className="text-xs text-white/60">
+                          You said: &ldquo;{speechStatus.transcript}&rdquo;
+                        </p>
+                      </>
+                    )}
+                  </motion.div>
+                )}
+              </AnimatePresence>
+            </motion.div>
+          </AnimatePresence>
+        )}
+      </main>
+
+      {/* Bottom Control Dock (shown during sentence practice) */}
+      {stage === "practice" && (
+        <footer className="mx-auto w-full max-w-5xl px-5 pb-7 sm:px-8">
+          <div
+            className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-white/10 px-4 py-3"
+            style={{ backgroundColor: theme.surfaceBg }}
+          >
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => playCurrentAudio()}
+                title="Listen (→)"
+                className="inline-flex h-11 cursor-pointer items-center gap-2 rounded-xl px-4 text-xs font-extrabold text-white transition hover:brightness-110"
+                style={{
+                  backgroundColor: isSpeaking ? lesson.color : theme.controlBg,
+                }}
+              >
+                <Volume2 className={`h-4 w-4 ${isSpeaking ? "animate-pulse" : ""}`} />
+                <span>→</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setShowLetters((v) => !v)}
+                title="Show / Hide letters (←)"
+                className="inline-flex h-11 cursor-pointer items-center gap-2 rounded-xl px-3.5 text-xs font-bold transition hover:brightness-110"
+                style={
+                  showLetters
+                    ? { backgroundColor: theme.controlBg, color: "#ffffff" }
+                    : {
+                        backgroundColor: theme.translationBg,
+                        color: theme.translationText,
+                      }
+                }
+              >
+                {showLetters ? (
+                  <Eye className="h-4 w-4" />
+                ) : (
+                  <EyeOff className="h-4 w-4" />
+                )}
+                <span>←</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  const next = !slowMode;
+                  setSlowMode(next);
+                  playCurrentAudio(next);
+                }}
+                title="Audio speed"
+                className="inline-flex h-11 cursor-pointer items-center rounded-xl px-3.5 text-xs font-extrabold transition hover:brightness-110"
+                style={
+                  slowMode
+                    ? {
+                        backgroundColor: theme.translationBg,
+                        color: theme.translationText,
+                      }
+                    : {
+                        backgroundColor: theme.controlBg,
+                        color: "rgba(255,255,255,0.8)",
+                      }
+                }
+              >
+                {slowMode ? "0.75x" : "1x"}
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setShowArabic((v) => !v)}
+                title="Arabic translation (Tab)"
+                className="font-ar inline-flex h-11 cursor-pointer items-center rounded-xl px-3.5 text-sm font-extrabold transition hover:brightness-110"
+                style={
+                  showArabic
+                    ? {
+                        backgroundColor: theme.translationBg,
+                        color: theme.translationText,
+                      }
+                    : {
+                        backgroundColor: theme.controlBg,
+                        color: "rgba(255,255,255,0.75)",
+                      }
+                }
+              >
+                ع
+              </button>
+
+              <button
+                type="button"
+                onClick={toggleMicrophone}
+                title="Speak & check pronunciation"
+                aria-label="Speak and check pronunciation"
+                className={`inline-flex h-11 cursor-pointer items-center gap-2 rounded-xl px-3.5 text-xs font-extrabold text-white transition hover:brightness-110 ${
+                  isListening
+                    ? "animate-pulse ring-2 ring-red-400"
+                    : currentMode === "speaking"
+                    ? "ring-2 ring-white/40"
+                    : ""
+                }`}
+                style={{
+                  backgroundColor: isListening
+                    ? "#dc2626"
+                    : currentMode === "speaking"
+                    ? lesson.color
+                    : theme.controlBg,
+                }}
+              >
+                {isListening ? (
+                  <MicOff className="h-4 w-4" />
+                ) : (
+                  <Mic className="h-4 w-4" />
+                )}
+                <span className="font-ar hidden sm:inline">
+                  {isListening ? "بيسمع..." : "انطق"}
+                </span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setSfxOn((v) => !v)}
+                title="Keyboard sounds"
+                className="inline-flex h-11 w-11 cursor-pointer items-center justify-center rounded-xl text-white/80 transition hover:text-white"
+                style={{ backgroundColor: theme.controlBg }}
+              >
+                {sfxOn ? (
+                  <Volume2 className="h-4 w-4" />
+                ) : (
+                  <VolumeX className="h-4 w-4 opacity-50" />
+                )}
+              </button>
+            </div>
+
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={goPrev}
+                disabled={!currentSectionObj || idx <= currentSectionObj.firstIndex}
+                aria-label="Previous"
+                className="inline-flex h-11 w-11 cursor-pointer items-center justify-center rounded-xl text-white transition hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-30"
+                style={{ backgroundColor: theme.controlBg }}
+              >
+                <ArrowLeft className="h-4 w-4" />
+              </button>
+
+              <button
+                type="button"
+                disabled={!canAdvanceCurrent}
+                onClick={goNext}
+                className="inline-flex h-11 cursor-pointer items-center gap-2 rounded-xl px-6 text-sm font-extrabold transition hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-40"
+                style={
+                  canAdvanceCurrent
+                    ? { backgroundColor: lesson.color, color: "#ffffff" }
+                    : { backgroundColor: theme.controlBg, color: "rgba(255,255,255,0.6)" }
+                }
+              >
+                {!canAdvanceCurrent && <Lock className="h-3.5 w-3.5" />}
+                <span className="font-ar">
+                  {isLastInSection ? "محادثة الجزء" : "التالي"}
+                </span>
+                <ArrowRight className="h-4 w-4" />
+              </button>
+            </div>
+          </div>
+        </footer>
+      )}
     </div>
   );
 }
