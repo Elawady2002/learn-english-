@@ -15,9 +15,11 @@ export function HomeLessons({
   const activeBook = books.find((b) => b.id === activeBookId) || books[0];
 
   // Strict sequential unlock: Lesson 0 is unlocked; Lesson i requires Lesson i-1 to be mastered.
-  const unlockedSet = useMemo(() => {
+  const { unlockedSet, prevLessonMap } = useMemo(() => {
     const set = new Set();
+    const prevMap = new Map();
     activeBook.lessons.forEach((l, i) => {
+      if (i > 0) prevMap.set(l.id, activeBook.lessons[i - 1]);
       if (!l.ready) return;
       if (i === 0) {
         set.add(l.id);
@@ -28,7 +30,7 @@ export function HomeLessons({
         }
       }
     });
-    return set;
+    return { unlockedSet: set, prevLessonMap: prevMap };
   }, [activeBook.lessons, masteredLessons]);
 
   const filteredLessons = useMemo(() => {
@@ -121,6 +123,7 @@ export function HomeLessons({
           {filteredLessons.map((lesson) => {
             const isUnlocked = unlockedSet.has(lesson.id);
             const isMastered = masteredLessons.has(lesson.id);
+            const prevLesson = prevLessonMap.get(lesson.id);
 
             const fullCount = Math.max(
               lesson.sentences.length,
@@ -164,11 +167,6 @@ export function HomeLessons({
                       <span className="inline-block rounded-md bg-black/20 px-2 py-0.5 text-[11px] font-extrabold tracking-widest text-white">
                         {lesson.number}
                       </span>
-                      {!isUnlocked && (
-                        <span className="inline-flex items-center gap-1 rounded-md bg-black/30 px-2 py-0.5 text-[11px] font-bold text-white">
-                          <Lock className="h-3 w-3" />
-                        </span>
-                      )}
                       {isMastered && (
                         <span className="inline-flex items-center gap-1 rounded-md bg-emerald-500 px-2 py-0.5 text-[11px] font-extrabold text-white">
                           <CheckCircle2 className="h-3 w-3" />
@@ -211,12 +209,16 @@ export function HomeLessons({
                         <span className="font-ar">قريباً</span>
                       </div>
                     ) : !isUnlocked ? (
-                      <div className="flex items-center justify-between text-xs font-bold text-[#787067]">
-                        <span className="font-ar inline-flex items-center gap-1.5">
-                          <Lock className="h-3.5 w-3.5" />
-                          <span>أنهِ الدرس السابق (والـ 10 محادثات) لفتحه</span>
+                      <div className="flex items-center justify-between gap-2 text-xs font-bold text-[#787067]">
+                        <span className="font-ar inline-flex items-center gap-1.5 leading-snug">
+                          <Lock className="h-3.5 w-3.5 shrink-0" />
+                          <span>
+                            {prevLesson
+                              ? `أكمل «${prevLesson.titleAr}» واجتز اختباره للفتح`
+                              : "أكمل الدرس السابق واجتز اختباره للفتح"}
+                          </span>
                         </span>
-                        <span className="tabular-nums">{totalCount}</span>
+                        <span className="shrink-0 tabular-nums">{totalCount}</span>
                       </div>
                     ) : (
                       <div className="flex items-center gap-3">
