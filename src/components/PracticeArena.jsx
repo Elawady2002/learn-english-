@@ -6,8 +6,6 @@ import {
   CheckCircle2,
   Eye,
   EyeOff,
-  Headphones,
-  Keyboard,
   Lightbulb,
   Lock,
   MessageCircle,
@@ -20,7 +18,6 @@ import {
 } from "lucide-react";
 import { soundEngine } from "../utils/soundEngine";
 import { startSmartRecognition } from "../utils/speechMatcher";
-import { SentenceIllustration } from "./SentenceIllustration";
 import { ConversationChallenge } from "./ConversationChallenge";
 import {
   getFinalMasteryConversations,
@@ -726,44 +723,19 @@ export function PracticeArena({
               transition={{ duration: 0.2 }}
               className="flex w-full flex-col items-center gap-6"
             >
-              {/* Mode Pill + Tag */}
-              <div className="flex flex-wrap items-center justify-center gap-2" dir="rtl">
+              {sentence?.tag && (
                 <span
-                  className="font-ar inline-flex items-center gap-1.5 rounded-full px-3.5 py-1 text-xs font-extrabold text-white"
-                  style={{ backgroundColor: lesson.color }}
+                  className="font-ar rounded-full border border-white/10 px-3.5 py-1 text-xs font-bold"
+                  style={{
+                    backgroundColor: theme.surfaceBg,
+                    color: theme.translationBg,
+                  }}
                 >
-                  {currentMode === "listening" ? (
-                    <>
-                      <Headphones className="h-3.5 w-3.5" />
-                      <span>استماع وكتابة</span>
-                    </>
-                  ) : currentMode === "speaking" ? (
-                    <>
-                      <Mic className="h-3.5 w-3.5" />
-                      <span>نطق بالميكروفون (أو كتابة)</span>
-                    </>
-                  ) : (
-                    <>
-                      <Keyboard className="h-3.5 w-3.5" />
-                      <span>كتابة وتدريب</span>
-                    </>
-                  )}
+                  {sentence.tag}
                 </span>
+              )}
 
-                {sentence?.tag && (
-                  <span
-                    className="font-ar rounded-full border border-white/10 px-3.5 py-1 text-xs font-bold"
-                    style={{
-                      backgroundColor: theme.surfaceBg,
-                      color: theme.translationBg,
-                    }}
-                  >
-                    {sentence.tag}
-                  </span>
-                )}
-              </div>
-
-              {/* TOP MEANING BLOCK: Transparent Semantic Illustration + Clear Arabic Translation ABOVE English */}
+              {/* TOP MEANING BLOCK: Clean Arabic Translation ABOVE English */}
               <AnimatePresence>
                 {showArabic && (
                   <motion.div
@@ -773,19 +745,12 @@ export function PracticeArena({
                     dir="rtl"
                     className="flex flex-col items-center gap-2"
                   >
-                    <div className="flex items-center justify-center gap-3.5">
-                      <SentenceIllustration
-                        en={sentence?.en}
-                        sectionEn={sentence?.sectionEn}
-                        className="h-14 w-14 shrink-0"
-                      />
-                      <p
-                        className="font-ar text-xl font-extrabold leading-relaxed sm:text-2xl"
-                        style={{ color: theme.translationBg }}
-                      >
-                        {sentence?.ar}
-                      </p>
-                    </div>
+                    <p
+                      className="font-ar text-xl font-extrabold leading-relaxed sm:text-2xl"
+                      style={{ color: theme.translationBg }}
+                    >
+                      {sentence?.ar}
+                    </p>
                     {sentence?.tip && (
                       <div
                         className="font-ar inline-flex items-center gap-1.5 rounded-lg px-3 py-1 text-xs font-bold text-white"
