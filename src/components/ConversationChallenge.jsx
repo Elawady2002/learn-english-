@@ -11,6 +11,7 @@ import {
   Volume2,
 } from "lucide-react";
 import { soundEngine } from "../utils/soundEngine";
+import { evaluateSpeech, startSmartRecognition } from "../utils/speechMatcher";
 
 function normalize(str) {
   return (str || "")
@@ -66,17 +67,19 @@ export function ConversationChallenge({
     return () => {
       if (recRef.current) {
         try {
-          recRef.current.abort();
+          recRef.current();
         } catch {}
       }
     };
   }, []);
 
-  const submitAnswer = (chosenText) => {
+  const submitAnswer = (chosenText, precomputedCorrect = null) => {
     if (selected || !currentTurn) return;
     const isCorrect =
-      normalize(chosenText) === normalize(currentTurn.answer) ||
-      normalize(chosenText).includes(normalize(currentTurn.answer));
+      precomputedCorrect !== null
+        ? precomputedCorrect
+        : normalize(chosenText) === normalize(currentTurn.answer) ||
+          evaluateSpeech(currentTurn.answer, chosenText).passed;
 
     setSelected({ text: chosenText, isCorrect });
     if (isCorrect) {
@@ -112,44 +115,32 @@ export function ConversationChallenge({
     if (selected || !currentTurn) return;
     if (isListening && recRef.current) {
       try {
-        recRef.current.abort();
+        recRef.current();
       } catch {}
+      recRef.current = null;
       setIsListening(false);
-      return;
-    }
-
-    const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
-    if (!SR) {
-      setMicError("المتصفح مش بيدعم الميكروفون — اختار الإجابة بالضغط.");
       return;
     }
 
     soundEngine.unlock();
     soundEngine.stopVoice();
     setMicError("");
-
-    const rec = new SR();
-    rec.lang = "en-US";
-    rec.interimResults = false;
-    rec.continuous = false;
-    recRef.current = rec;
     setIsListening(true);
 
-    let spoken = "";
-    rec.onresult = (e) => {
-      spoken = e.results[0]?.[0]?.transcript || "";
-    };
-    rec.onerror = () => {
-      setIsListening(false);
-      setMicError("ما سمعتش صوت واضح — جرّب تاني أو اختار الإجابة.");
-    };
-    rec.onend = () => {
-      setIsListening(false);
-      if (spoken.trim()) {
-        submitAnswer(spoken.trim());
-      }
-    };
-    rec.start();
+    recRef.current = startSmartRecognition({
+      targetText: currentTurn.answer,
+      onListeningStart: () => setIsListening(true),
+      onFinalResult: (res) => {
+        submitAnswer(res.transcript, res.passed);
+      },
+      onError: (msg) => {
+        setMicError(msg);
+      },
+      onEnd: () => {
+        setIsListening(false);
+        recRef.current = null;
+      },
+    });
   };
 
   const scorePct =

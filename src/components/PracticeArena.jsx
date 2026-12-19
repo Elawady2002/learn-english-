@@ -19,6 +19,7 @@ import {
   VolumeX,
 } from "lucide-react";
 import { soundEngine } from "../utils/soundEngine";
+import { startSmartRecognition } from "../utils/speechMatcher";
 import { SentenceIllustration } from "./SentenceIllustration";
 import { ConversationChallenge } from "./ConversationChallenge";
 import {
@@ -27,71 +28,6 @@ import {
 } from "../data/conversations";
 
 const isTypable = (ch) => /[a-zA-Z0-9 ]/.test(ch);
-
-const CONTRACTIONS = {
-  im: "i am",
-  youre: "you are",
-  hes: "he is",
-  shes: "she is",
-  its: "it is",
-  were: "we are",
-  theyre: "they are",
-  whats: "what is",
-  hows: "how is",
-  wheres: "where is",
-  thats: "that is",
-  theres: "there is",
-  dont: "do not",
-  doesnt: "does not",
-  didnt: "did not",
-  cant: "can not",
-  cannot: "can not",
-  wont: "will not",
-  wouldnt: "would not",
-  couldnt: "could not",
-  shouldnt: "should not",
-  isnt: "is not",
-  arent: "are not",
-  havent: "have not",
-  hasnt: "has not",
-  ill: "i will",
-  youll: "you will",
-  id: "i would",
-  ive: "i have",
-  weve: "we have",
-  youve: "you have",
-  howve: "how have",
-};
-
-function normalizeWords(text) {
-  return text
-    .toLowerCase()
-    .replace(/['’]/g, "")
-    .replace(/[^a-z0-9\s]/g, " ")
-    .trim()
-    .split(/\s+/)
-    .filter(Boolean)
-    .flatMap((w) => (CONTRACTIONS[w] ? CONTRACTIONS[w].split(" ") : [w]));
-}
-
-function evaluateSpeech(targetText, spokenText) {
-  const targetTokens = targetText.trim().split(/\s+/).filter(Boolean);
-  const spokenSet = new Set(normalizeWords(spokenText));
-
-  let matchedCount = 0;
-  const words = targetTokens.map((raw) => {
-    const parts = normalizeWords(raw);
-    const matched = parts.length === 0 || parts.every((p) => spokenSet.has(p));
-    if (matched) matchedCount++;
-    return { text: raw, matched };
-  });
-
-  const score =
-    targetTokens.length > 0
-      ? Math.round((matchedCount / targetTokens.length) * 100)
-      : 0;
-  return { score, passed: score >= 80, words };
-}
 
 const DEFAULT_THEME = {
   pageBg: "#10182b",
@@ -240,7 +176,7 @@ export function PracticeArena({
   const stopListening = () => {
     if (recognitionRef.current) {
       try {
-        recognitionRef.current.abort();
+        recognitionRef.current();
       } catch {}
       recognitionRef.current = null;
     }
@@ -300,70 +236,23 @@ export function PracticeArena({
       setSpeechStatus(null);
       return;
     }
-
-    const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
-    if (!SR) {
-      setSpeechStatus({
-        type: "error",
-        message: "المتصفح مش بيدعم الميكروفون الصوتي — جرّب Chrome أو Edge.",
-      });
-      return;
-    }
+    if (!sentence) return;
 
     soundEngine.unlock();
     soundEngine.stopVoice();
+    setIsListening(true);
+    setSpeechStatus({ type: "listening", transcript: "" });
 
-    try {
-      const rec = new SR();
-      rec.lang = "en-US";
-      rec.interimResults = true;
-      rec.maxAlternatives = 1;
-      rec.continuous = false;
-      recognitionRef.current = rec;
-
-      setIsListening(true);
-      setSpeechStatus({ type: "listening", transcript: "" });
-
-      let finalTranscript = "";
-
-      rec.onresult = (event) => {
-        let interim = "";
-        for (let i = event.resultIndex; i < event.results.length; i++) {
-          const t = event.results[i][0].transcript;
-          if (event.results[i].isFinal) {
-            finalTranscript += t + " ";
-          } else {
-            interim += t;
-          }
-        }
-        setSpeechStatus({
-          type: "listening",
-          transcript: (finalTranscript + interim).trim(),
-        });
-      };
-
-      rec.onerror = (event) => {
-        setIsListening(false);
-        recognitionRef.current = null;
-        if (event.error === "aborted") return;
-        const msg =
-          event.error === "not-allowed"
-            ? "اسمح للمتصفح باستخدام الميكروفون من الأيقونة اللي فوق في شريط العنوان."
-            : event.error === "no-speech"
-            ? "ما سمعتش صوت — اضغط على الميكروفون واتكلم بوضوح."
-            : "حصلت مشكلة في الميكروفون — جرّب تاني.";
-        setSpeechStatus({ type: "error", message: msg });
-      };
-
-      rec.onend = () => {
-        setIsListening(false);
-        recognitionRef.current = null;
-        const spoken = finalTranscript.trim();
-        if (!spoken || !sentence) return;
-
-        const res = evaluateSpeech(sentence.en, spoken);
-        setSpeechStatus({ type: "result", transcript: spoken, ...res });
-
+    recognitionRef.current = startSmartRecognition({
+      targetText: sentence.en,
+      onListeningStart: () => {
+        setIsListening(true);
+      },
+      onInterim: (transcript) => {
+        setSpeechStatus({ type: "listening", transcript });
+      },
+      onFinalResult: (res) => {
+        setSpeechStatus({ type: "result", ...res });
         if (res.passed) {
           setCursor(chars.length);
           setDone(true);
@@ -376,16 +265,15 @@ export function PracticeArena({
           if (wrongTimerRef.current) clearTimeout(wrongTimerRef.current);
           wrongTimerRef.current = setTimeout(() => setWrongFlash(false), 450);
         }
-      };
-
-      rec.start();
-    } catch {
-      setIsListening(false);
-      setSpeechStatus({
-        type: "error",
-        message: "تعذّر تشغيل الميكروفون — جرّب تاني.",
-      });
-    }
+      },
+      onError: (message) => {
+        setSpeechStatus({ type: "error", message });
+      },
+      onEnd: () => {
+        setIsListening(false);
+        recognitionRef.current = null;
+      },
+    });
   };
 
   const handleChar = (key) => {
