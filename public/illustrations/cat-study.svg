@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120" fill="none">
+  <!-- Kawaii Open Book & Pencil for Studying, Library, Discussion, Advice -->
+  <path d="M16 36 C16 30 22 26 30 26 H54 C58 26 60 29 60 33 V92 C60 88 56 85 50 85 H22 C18 85 16 82 16 78 V36 Z" fill="#FFFFFF" stroke="#1D1E24" stroke-width="5" stroke-linejoin="round"/>
+  <path d="M104 36 C104 30 98 26 90 26 H66 C62 26 60 29 60 33 V92 C60 88 64 85 70 85 H98 C102 85 104 82 104 78 V36 Z" fill="#FEF3C7" stroke="#1D1E24" stroke-width="5" stroke-linejoin="round"/>
+  <line x1="28" y1="44" x2="48" y2="44" stroke="#1D1E24" stroke-width="4" stroke-linecap="round"/>
+  <line x1="28" y1="58" x2="46" y2="58" stroke="#1D1E24" stroke-width="4" stroke-linecap="round"/>
+  <line x1="72" y1="44" x2="92" y2="44" stroke="#1D1E24" stroke-width="4" stroke-linecap="round"/>
+  <line x1="72" y1="58" x2="90" y2="58" stroke="#1D1E24" stroke-width="4" stroke-linecap="round"/>
+  <path d="M60 12 L63 18 L70 19 L65 23 L66 30 L60 26 L54 30 L55 23 L50 19 L57 18 Z" fill="#FACC15" stroke="#1D1E24" stroke-width="3" stroke-linejoin="round"/>
+</svg>

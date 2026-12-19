@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120" fill="none">
+  <!-- Kawaii Shopping Bag for Shopping, Clothes, Tickets -->
+  <path d="M42 42 V30 C42 20 50 14 60 14 C70 14 78 20 78 30 V42" stroke="#1D1E24" stroke-width="5" stroke-linecap="round"/>
+  <path d="M22 42 H98 L92 104 C91.5 107 89 109 86 109 H34 C31 109 28.5 107 28 104 L22 42 Z" fill="#FDE047" stroke="#1D1E24" stroke-width="5" stroke-linejoin="round"/>
+  <circle cx="46" cy="70" r="3.8" fill="#1D1E24"/>
+  <circle cx="74" cy="70" r="3.8" fill="#1D1E24"/>
+  <ellipse cx="38" cy="77" rx="4.5" ry="2.6" fill="#FB7185"/>
+  <ellipse cx="82" cy="77" rx="4.5" ry="2.6" fill="#FB7185"/>
+  <path d="M52 78 Q60 86 68 78" stroke="#1D1E24" stroke-width="4.2" stroke-linecap="round"/>
+</svg>

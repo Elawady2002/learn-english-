@@ -1,0 +1,14 @@
+@import "tailwindcss";
+
+@layer base {
+  body {
+    font-family: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, sans-serif;
+    background: #1d1e24;
+    color: #f6f1e9;
+    overflow-x: hidden;
+  }
+
+  .font-ar {
+    font-family: "Cairo", -apple-system, BlinkMacSystemFont, sans-serif;
+  }
+}
