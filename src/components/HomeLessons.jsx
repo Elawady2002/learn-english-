@@ -1,6 +1,6 @@
 import React, { useMemo, useState } from "react";
 import { motion } from "framer-motion";
-import { Lock, Search } from "lucide-react";
+import { CheckCircle2, Lock, Search } from "lucide-react";
 
 export function HomeLessons({
   books,
@@ -9,9 +9,27 @@ export function HomeLessons({
   onOpenLesson,
   completedIds,
   lessonCounts = {},
+  masteredLessons = new Set(),
 }) {
   const [query, setQuery] = useState("");
   const activeBook = books.find((b) => b.id === activeBookId) || books[0];
+
+  // Strict sequential unlock: Lesson 0 is unlocked; Lesson i requires Lesson i-1 to be mastered.
+  const unlockedSet = useMemo(() => {
+    const set = new Set();
+    activeBook.lessons.forEach((l, i) => {
+      if (!l.ready) return;
+      if (i === 0) {
+        set.add(l.id);
+      } else {
+        const prev = activeBook.lessons[i - 1];
+        if (prev && masteredLessons.has(prev.id)) {
+          set.add(l.id);
+        }
+      }
+    });
+    return set;
+  }, [activeBook.lessons, masteredLessons]);
 
   const filteredLessons = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -92,7 +110,7 @@ export function HomeLessons({
           </div>
         </header>
 
-        {/* Book-Style Lesson Grid */}
+        {/* Book-Style Lesson Grid with Strict Sequential Unlock */}
         <motion.div
           key={activeBook.id}
           initial={{ opacity: 0, y: 10 }}
@@ -101,6 +119,9 @@ export function HomeLessons({
           className="mt-8 grid grid-cols-1 gap-6 md:grid-cols-2 lg:grid-cols-3"
         >
           {filteredLessons.map((lesson) => {
+            const isUnlocked = unlockedSet.has(lesson.id);
+            const isMastered = masteredLessons.has(lesson.id);
+
             const fullCount = Math.max(
               lesson.sentences.length,
               lessonCounts[lesson.id]?.count || 0
@@ -123,24 +144,37 @@ export function HomeLessons({
             return (
               <motion.article
                 key={lesson.id}
-                whileHover={lesson.ready ? { y: -4 } : undefined}
+                whileHover={isUnlocked ? { y: -4 } : undefined}
                 transition={{ duration: 0.18 }}
-                onClick={() => lesson.ready && onOpenLesson(lesson)}
-                className={`group flex flex-col overflow-hidden rounded-[26px] border border-white/10 bg-[#f3ece1] text-[#1d1e24] transition-colors ${
-                  lesson.ready
+                onClick={() => isUnlocked && onOpenLesson(lesson)}
+                aria-disabled={!isUnlocked}
+                className={`group relative flex flex-col overflow-hidden rounded-[26px] border border-white/10 bg-[#f3ece1] text-[#1d1e24] transition-colors ${
+                  isUnlocked
                     ? "cursor-pointer hover:border-white/25"
-                    : "cursor-not-allowed opacity-50"
+                    : "cursor-not-allowed opacity-55 grayscale-[35%]"
                 }`}
               >
-                {/* Signature Flat Lesson Header Banner (Straight from the Book!) */}
+                {/* Signature Flat Lesson Header Banner */}
                 <div
                   className="flex items-center justify-between gap-3 px-5 py-5"
                   style={{ backgroundColor: lesson.color }}
                 >
                   <div className="min-w-0 text-left">
-                    <span className="inline-block rounded-md bg-black/20 px-2 py-0.5 text-[11px] font-extrabold tracking-widest text-white">
-                      {lesson.number}
-                    </span>
+                    <div className="flex items-center gap-2">
+                      <span className="inline-block rounded-md bg-black/20 px-2 py-0.5 text-[11px] font-extrabold tracking-widest text-white">
+                        {lesson.number}
+                      </span>
+                      {!isUnlocked && (
+                        <span className="inline-flex items-center gap-1 rounded-md bg-black/30 px-2 py-0.5 text-[11px] font-bold text-white">
+                          <Lock className="h-3 w-3" />
+                        </span>
+                      )}
+                      {isMastered && (
+                        <span className="inline-flex items-center gap-1 rounded-md bg-emerald-500 px-2 py-0.5 text-[11px] font-extrabold text-white">
+                          <CheckCircle2 className="h-3 w-3" />
+                        </span>
+                      )}
+                    </div>
                     <h3 className="mt-2.5 text-lg font-extrabold leading-snug text-white">
                       {lesson.titleEn}
                     </h3>
@@ -161,7 +195,7 @@ export function HomeLessons({
                   </div>
                 </div>
 
-                {/* Warm Cream Paper Body — Clean, No Repeated Buttons or Badges */}
+                {/* Warm Cream Paper Body */}
                 <div
                   className="flex flex-1 flex-col justify-between px-5 py-4"
                   dir="rtl"
@@ -171,7 +205,20 @@ export function HomeLessons({
                   </p>
 
                   <div className="mt-5">
-                    {lesson.ready ? (
+                    {!lesson.ready ? (
+                      <div className="flex items-center gap-1.5 text-xs font-bold text-[#787067]">
+                        <Lock className="h-3.5 w-3.5" />
+                        <span className="font-ar">قريباً</span>
+                      </div>
+                    ) : !isUnlocked ? (
+                      <div className="flex items-center justify-between text-xs font-bold text-[#787067]">
+                        <span className="font-ar inline-flex items-center gap-1.5">
+                          <Lock className="h-3.5 w-3.5" />
+                          <span>أنهِ الدرس السابق (والـ 10 محادثات) لفتحه</span>
+                        </span>
+                        <span className="tabular-nums">{totalCount}</span>
+                      </div>
+                    ) : (
                       <div className="flex items-center gap-3">
                         <div className="h-2 flex-1 overflow-hidden rounded-full bg-[#dfd5c7]">
                           <div
@@ -185,11 +232,6 @@ export function HomeLessons({
                         <span className="text-xs font-extrabold text-[#5c554d] tabular-nums">
                           {doneCount}/{totalCount}
                         </span>
-                      </div>
-                    ) : (
-                      <div className="flex items-center gap-1.5 text-xs font-bold text-[#787067]">
-                        <Lock className="h-3.5 w-3.5" />
-                        <span className="font-ar">قريباً</span>
                       </div>
                     )}
                   </div>
