@@ -446,15 +446,32 @@ export function PracticeArena({
             </span>
           </div>
 
-          <button
-            type="button"
-            onClick={restartSentence}
-            aria-label="Restart sentence"
-            className="inline-flex h-10 w-10 cursor-pointer items-center justify-center rounded-xl text-[#f6f1e9] transition hover:brightness-110"
-            style={{ backgroundColor: theme.surfaceBg }}
-          >
-            <RotateCcw className="h-4 w-4" />
-          </button>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setSfxOn((v) => !v)}
+              title="Keyboard sounds"
+              aria-label="Toggle keyboard sounds"
+              className="inline-flex h-10 w-10 cursor-pointer items-center justify-center rounded-xl text-[#f6f1e9] transition hover:brightness-110"
+              style={{ backgroundColor: theme.surfaceBg }}
+            >
+              {sfxOn ? (
+                <Volume2 className="h-4 w-4" />
+              ) : (
+                <VolumeX className="h-4 w-4 opacity-50" />
+              )}
+            </button>
+
+            <button
+              type="button"
+              onClick={restartSentence}
+              aria-label="Restart sentence"
+              className="inline-flex h-10 w-10 cursor-pointer items-center justify-center rounded-xl text-[#f6f1e9] transition hover:brightness-110"
+              style={{ backgroundColor: theme.surfaceBg }}
+            >
+              <RotateCcw className="h-4 w-4" />
+            </button>
+          </div>
         </div>
 
         {/* Dynamic Book-Banner Header + Locked/Unlocked Section Switcher */}
@@ -964,20 +981,21 @@ export function PracticeArena({
                 type="button"
                 onClick={() => playCurrentAudio()}
                 title="Listen (→)"
-                className="inline-flex h-11 cursor-pointer items-center gap-2 rounded-xl px-4 text-xs font-extrabold text-white transition hover:brightness-110"
+                aria-label="Listen"
+                className="inline-flex h-11 w-11 cursor-pointer items-center justify-center rounded-xl text-white transition hover:brightness-110"
                 style={{
                   backgroundColor: isSpeaking ? lesson.color : theme.controlBg,
                 }}
               >
                 <Volume2 className={`h-4 w-4 ${isSpeaking ? "animate-pulse" : ""}`} />
-                <span>→</span>
               </button>
 
               <button
                 type="button"
                 onClick={() => setShowLetters((v) => !v)}
                 title="Show / Hide letters (←)"
-                className="inline-flex h-11 cursor-pointer items-center gap-2 rounded-xl px-3.5 text-xs font-bold transition hover:brightness-110"
+                aria-label="Toggle letters"
+                className="inline-flex h-11 w-11 cursor-pointer items-center justify-center rounded-xl transition hover:brightness-110"
                 style={
                   showLetters
                     ? { backgroundColor: theme.controlBg, color: "#ffffff" }
@@ -992,7 +1010,6 @@ export function PracticeArena({
                 ) : (
                   <EyeOff className="h-4 w-4" />
                 )}
-                <span>←</span>
               </button>
 
               <button
@@ -1067,20 +1084,6 @@ export function PracticeArena({
                 <span className="font-ar hidden sm:inline">
                   {isListening ? "بيسمع..." : "انطق"}
                 </span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setSfxOn((v) => !v)}
-                title="Keyboard sounds"
-                className="inline-flex h-11 w-11 cursor-pointer items-center justify-center rounded-xl text-white/80 transition hover:text-white"
-                style={{ backgroundColor: theme.controlBg }}
-              >
-                {sfxOn ? (
-                  <Volume2 className="h-4 w-4" />
-                ) : (
-                  <VolumeX className="h-4 w-4 opacity-50" />
-                )}
               </button>
             </div>
 
