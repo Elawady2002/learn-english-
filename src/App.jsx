@@ -5,30 +5,14 @@ import { PracticeArena } from "./components/PracticeArena";
 import { soundEngine } from "./utils/soundEngine";
 
 const STORAGE_KEY = "lingopulse_completed_v1";
-const PROGRESS_KEY = "lingopulse_progression_v2";
-
-function loadProgression() {
-  try {
-    const raw = JSON.parse(localStorage.getItem(PROGRESS_KEY) || "{}");
-    return {
-      passedSections: new Set(raw.passedSections || []),
-      passedMasteryConvs: new Set(raw.passedMasteryConvs || []),
-      masteredLessons: new Set(raw.masteredLessons || []),
-    };
-  } catch {
-    return {
-      passedSections: new Set(),
-      passedMasteryConvs: new Set(),
-      masteredLessons: new Set(),
-    };
-  }
-}
+const FINISHED_LESSONS_KEY = "lingopulse_finished_lessons_v1";
 
 export default function App() {
   const [activeBookId, setActiveBookId] = useState("5500-sentences");
   const [activeLesson, setActiveLesson] = useState(null);
   const [loadingLesson, setLoadingLesson] = useState(false);
   const [lessonCounts, setLessonCounts] = useState({});
+
   const [completedIds, setCompletedIds] = useState(() => {
     try {
       const saved = JSON.parse(localStorage.getItem(STORAGE_KEY) || "[]");
@@ -37,7 +21,15 @@ export default function App() {
       return new Set();
     }
   });
-  const [progression, setProgression] = useState(loadProgression);
+
+  const [finishedLessons, setFinishedLessons] = useState(() => {
+    try {
+      const saved = JSON.parse(localStorage.getItem(FINISHED_LESSONS_KEY) || "[]");
+      return new Set(saved);
+    } catch {
+      return new Set();
+    }
+  });
 
   useEffect(() => {
     try {
@@ -48,17 +40,12 @@ export default function App() {
   useEffect(() => {
     try {
       localStorage.setItem(
-        PROGRESS_KEY,
-        JSON.stringify({
-          passedSections: Array.from(progression.passedSections),
-          passedMasteryConvs: Array.from(progression.passedMasteryConvs),
-          masteredLessons: Array.from(progression.masteredLessons),
-        })
+        FINISHED_LESSONS_KEY,
+        JSON.stringify(Array.from(finishedLessons))
       );
     } catch {}
-  }, [progression]);
+  }, [finishedLessons]);
 
-  // Fetch live full-book counts generated from the Drive audio pipeline
   useEffect(() => {
     fetch("/data/counts.json")
       .then((r) => (r.ok ? r.json() : null))
@@ -108,38 +95,12 @@ export default function App() {
     });
   };
 
-  const handlePassSection = (lessonId, sectionCode) => {
-    const key = `${lessonId}::${sectionCode}`;
-    setProgression((prev) => {
-      if (prev.passedSections.has(key)) return prev;
-      const next = new Set(prev.passedSections);
-      next.add(key);
-      return { ...prev, passedSections: next };
-    });
-  };
-
-  const handlePassMasteryConv = (lessonId, convIdx, totalConvs = 10) => {
-    const key = `${lessonId}::${convIdx}`;
-    setProgression((prev) => {
-      const nextConvs = new Set(prev.passedMasteryConvs);
-      nextConvs.add(key);
-
-      let allDone = true;
-      for (let i = 0; i < totalConvs; i++) {
-        if (!nextConvs.has(`${lessonId}::${i}`)) {
-          allDone = false;
-          break;
-        }
-      }
-
-      const nextMastered = new Set(prev.masteredLessons);
-      if (allDone) nextMastered.add(lessonId);
-
-      return {
-        ...prev,
-        passedMasteryConvs: nextConvs,
-        masteredLessons: nextMastered,
-      };
+  const handleFinishLesson = (lessonId) => {
+    setFinishedLessons((prev) => {
+      if (prev.has(lessonId)) return prev;
+      const next = new Set(prev);
+      next.add(lessonId);
+      return next;
     });
   };
 
@@ -161,11 +122,7 @@ export default function App() {
         }}
         completedIds={completedIds}
         onMarkCompleted={handleMarkCompleted}
-        passedSections={progression.passedSections}
-        onPassSection={handlePassSection}
-        passedMasteryConvs={progression.passedMasteryConvs}
-        onPassMasteryConv={handlePassMasteryConv}
-        isLessonMastered={progression.masteredLessons.has(activeLesson.id)}
+        onFinishLesson={handleFinishLesson}
       />
     );
   }
@@ -178,7 +135,7 @@ export default function App() {
       onOpenLesson={handleOpenLesson}
       completedIds={completedIds}
       lessonCounts={lessonCounts}
-      masteredLessons={progression.masteredLessons}
+      finishedLessons={finishedLessons}
     />
   );
 }

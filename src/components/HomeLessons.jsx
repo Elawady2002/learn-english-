@@ -9,12 +9,12 @@ export function HomeLessons({
   onOpenLesson,
   completedIds,
   lessonCounts = {},
-  masteredLessons = new Set(),
+  finishedLessons = new Set(),
 }) {
   const [query, setQuery] = useState("");
   const activeBook = books.find((b) => b.id === activeBookId) || books[0];
 
-  // Strict sequential unlock: Lesson 0 is unlocked; Lesson i requires Lesson i-1 to be mastered.
+  // Strict sequential unlock: Lesson 0 is unlocked; Lesson i unlocks once Lesson i-1 is finished.
   const { unlockedSet, prevLessonMap } = useMemo(() => {
     const set = new Set();
     const prevMap = new Map();
@@ -25,13 +25,13 @@ export function HomeLessons({
         set.add(l.id);
       } else {
         const prev = activeBook.lessons[i - 1];
-        if (prev && masteredLessons.has(prev.id)) {
+        if (prev && finishedLessons.has(prev.id)) {
           set.add(l.id);
         }
       }
     });
     return { unlockedSet: set, prevLessonMap: prevMap };
-  }, [activeBook.lessons, masteredLessons]);
+  }, [activeBook.lessons, finishedLessons]);
 
   const filteredLessons = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -122,7 +122,7 @@ export function HomeLessons({
         >
           {filteredLessons.map((lesson) => {
             const isUnlocked = unlockedSet.has(lesson.id);
-            const isMastered = masteredLessons.has(lesson.id);
+            const isMastered = finishedLessons.has(lesson.id);
             const prevLesson = prevLessonMap.get(lesson.id);
 
             const fullCount = Math.max(
@@ -214,8 +214,8 @@ export function HomeLessons({
                           <Lock className="h-3.5 w-3.5 shrink-0" />
                           <span>
                             {prevLesson
-                              ? `أكمل «${prevLesson.titleAr}» واجتز اختباره للفتح`
-                              : "أكمل الدرس السابق واجتز اختباره للفتح"}
+                              ? `أكمل «${prevLesson.titleAr}» لفتح هذا الدرس`
+                              : "أكمل الدرس السابق لفتح هذا الدرس"}
                           </span>
                         </span>
                         <span className="shrink-0 tabular-nums">{totalCount}</span>
