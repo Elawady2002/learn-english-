@@ -608,5 +608,590 @@
         "end": 15.0
       }
     ]
+  },
+  "rts-b1-03": {
+    "audioUrl": "/audio/rts/rts-b1-03.mp3",
+    "sentences": [
+      {
+        "id": 0,
+        "start": 0.0,
+        "end": 2.5
+      },
+      {
+        "id": 1,
+        "start": 2.5,
+        "end": 5.0
+      },
+      {
+        "id": 2,
+        "start": 5.0,
+        "end": 7.5
+      },
+      {
+        "id": 3,
+        "start": 7.5,
+        "end": 10.0
+      },
+      {
+        "id": 4,
+        "start": 10.0,
+        "end": 12.5
+      },
+      {
+        "id": 5,
+        "start": 12.5,
+        "end": 15.0
+      },
+      {
+        "id": 6,
+        "start": 15.0,
+        "end": 17.5
+      }
+    ]
+  },
+  "rts-b1-04": {
+    "audioUrl": "/audio/rts/rts-b1-04.mp3",
+    "sentences": [
+      {
+        "id": 0,
+        "start": 0.0,
+        "end": 2.5
+      },
+      {
+        "id": 1,
+        "start": 2.5,
+        "end": 5.0
+      },
+      {
+        "id": 2,
+        "start": 5.0,
+        "end": 7.5
+      },
+      {
+        "id": 3,
+        "start": 7.5,
+        "end": 10.0
+      },
+      {
+        "id": 4,
+        "start": 10.0,
+        "end": 12.5
+      },
+      {
+        "id": 5,
+        "start": 12.5,
+        "end": 15.0
+      },
+      {
+        "id": 6,
+        "start": 15.0,
+        "end": 17.5
+      }
+    ]
+  },
+  "rts-b1-05": {
+    "audioUrl": "/audio/rts/rts-b1-05.mp3",
+    "sentences": [
+      {
+        "id": 0,
+        "start": 0.0,
+        "end": 2.5
+      },
+      {
+        "id": 1,
+        "start": 2.5,
+        "end": 5.0
+      },
+      {
+        "id": 2,
+        "start": 5.0,
+        "end": 7.5
+      },
+      {
+        "id": 3,
+        "start": 7.5,
+        "end": 10.0
+      },
+      {
+        "id": 4,
+        "start": 10.0,
+        "end": 12.5
+      },
+      {
+        "id": 5,
+        "start": 12.5,
+        "end": 15.0
+      },
+      {
+        "id": 6,
+        "start": 15.0,
+        "end": 17.5
+      }
+    ]
+  },
+  "rts-b1-06": {
+    "audioUrl": "/audio/rts/rts-b1-06.mp3",
+    "sentences": [
+      {
+        "id": 0,
+        "start": 0.0,
+        "end": 2.5
+      },
+      {
+        "id": 1,
+        "start": 2.5,
+        "end": 5.0
+      },
+      {
+        "id": 2,
+        "start": 5.0,
+        "end": 7.5
+      },
+      {
+        "id": 3,
+        "start": 7.5,
+        "end": 10.0
+      },
+      {
+        "id": 4,
+        "start": 10.0,
+        "end": 12.5
+      },
+      {
+        "id": 5,
+        "start": 12.5,
+        "end": 15.0
+      },
+      {
+        "id": 6,
+        "start": 15.0,
+        "end": 17.5
+      }
+    ]
+  },
+  "rts-b1p-02": {
+    "audioUrl": "/audio/rts/rts-b1p-02.mp3",
+    "sentences": [
+      {
+        "id": 0,
+        "start": 0.0,
+        "end": 2.5
+      },
+      {
+        "id": 1,
+        "start": 2.5,
+        "end": 5.0
+      },
+      {
+        "id": 2,
+        "start": 5.0,
+        "end": 7.5
+      },
+      {
+        "id": 3,
+        "start": 7.5,
+        "end": 10.0
+      },
+      {
+        "id": 4,
+        "start": 10.0,
+        "end": 12.5
+      },
+      {
+        "id": 5,
+        "start": 12.5,
+        "end": 15.0
+      }
+    ]
+  },
+  "rts-b1p-03": {
+    "audioUrl": "/audio/rts/rts-b1p-03.mp3",
+    "sentences": [
+      {
+        "id": 0,
+        "start": 0.0,
+        "end": 2.5
+      },
+      {
+        "id": 1,
+        "start": 2.5,
+        "end": 5.0
+      },
+      {
+        "id": 2,
+        "start": 5.0,
+        "end": 7.5
+      },
+      {
+        "id": 3,
+        "start": 7.5,
+        "end": 10.0
+      },
+      {
+        "id": 4,
+        "start": 10.0,
+        "end": 12.5
+      },
+      {
+        "id": 5,
+        "start": 12.5,
+        "end": 15.0
+      },
+      {
+        "id": 6,
+        "start": 15.0,
+        "end": 17.5
+      }
+    ]
+  },
+  "rts-b1p-04": {
+    "audioUrl": "/audio/rts/rts-b1p-04.mp3",
+    "sentences": [
+      {
+        "id": 0,
+        "start": 0.0,
+        "end": 2.5
+      },
+      {
+        "id": 1,
+        "start": 2.5,
+        "end": 5.0
+      },
+      {
+        "id": 2,
+        "start": 5.0,
+        "end": 7.5
+      },
+      {
+        "id": 3,
+        "start": 7.5,
+        "end": 10.0
+      },
+      {
+        "id": 4,
+        "start": 10.0,
+        "end": 12.5
+      },
+      {
+        "id": 5,
+        "start": 12.5,
+        "end": 15.0
+      },
+      {
+        "id": 6,
+        "start": 15.0,
+        "end": 17.5
+      }
+    ]
+  },
+  "rts-b2-02": {
+    "audioUrl": "/audio/rts/rts-b2-02.mp3",
+    "sentences": [
+      {
+        "id": 0,
+        "start": 0.0,
+        "end": 2.5
+      },
+      {
+        "id": 1,
+        "start": 2.5,
+        "end": 5.0
+      },
+      {
+        "id": 2,
+        "start": 5.0,
+        "end": 7.5
+      },
+      {
+        "id": 3,
+        "start": 7.5,
+        "end": 10.0
+      },
+      {
+        "id": 4,
+        "start": 10.0,
+        "end": 12.5
+      },
+      {
+        "id": 5,
+        "start": 12.5,
+        "end": 15.0
+      }
+    ]
+  },
+  "rts-b2-03": {
+    "audioUrl": "/audio/rts/rts-b2-03.mp3",
+    "sentences": [
+      {
+        "id": 0,
+        "start": 0.0,
+        "end": 2.5
+      },
+      {
+        "id": 1,
+        "start": 2.5,
+        "end": 5.0
+      },
+      {
+        "id": 2,
+        "start": 5.0,
+        "end": 7.5
+      },
+      {
+        "id": 3,
+        "start": 7.5,
+        "end": 10.0
+      },
+      {
+        "id": 4,
+        "start": 10.0,
+        "end": 12.5
+      },
+      {
+        "id": 5,
+        "start": 12.5,
+        "end": 15.0
+      },
+      {
+        "id": 6,
+        "start": 15.0,
+        "end": 17.5
+      },
+      {
+        "id": 7,
+        "start": 17.5,
+        "end": 20.0
+      }
+    ]
+  },
+  "rts-b2p-01": {
+    "audioUrl": "/audio/rts/rts-b2p-01.mp3",
+    "sentences": [
+      {
+        "id": 0,
+        "start": 0.0,
+        "end": 2.5
+      },
+      {
+        "id": 1,
+        "start": 2.5,
+        "end": 5.0
+      },
+      {
+        "id": 2,
+        "start": 5.0,
+        "end": 7.5
+      },
+      {
+        "id": 3,
+        "start": 7.5,
+        "end": 10.0
+      },
+      {
+        "id": 4,
+        "start": 10.0,
+        "end": 12.5
+      },
+      {
+        "id": 5,
+        "start": 12.5,
+        "end": 15.0
+      },
+      {
+        "id": 6,
+        "start": 15.0,
+        "end": 17.5
+      }
+    ]
+  },
+  "rts-b2p-02": {
+    "audioUrl": "/audio/rts/rts-b2p-02.mp3",
+    "sentences": [
+      {
+        "id": 0,
+        "start": 0.0,
+        "end": 2.5
+      },
+      {
+        "id": 1,
+        "start": 2.5,
+        "end": 5.0
+      },
+      {
+        "id": 2,
+        "start": 5.0,
+        "end": 7.5
+      },
+      {
+        "id": 3,
+        "start": 7.5,
+        "end": 10.0
+      },
+      {
+        "id": 4,
+        "start": 10.0,
+        "end": 12.5
+      },
+      {
+        "id": 5,
+        "start": 12.5,
+        "end": 15.0
+      }
+    ]
+  },
+  "rts-c1-01": {
+    "audioUrl": "/audio/rts/rts-c1-01.mp3",
+    "sentences": [
+      {
+        "id": 0,
+        "start": 0.0,
+        "end": 2.5
+      },
+      {
+        "id": 1,
+        "start": 2.5,
+        "end": 5.0
+      },
+      {
+        "id": 2,
+        "start": 5.0,
+        "end": 7.5
+      },
+      {
+        "id": 3,
+        "start": 7.5,
+        "end": 10.0
+      },
+      {
+        "id": 4,
+        "start": 10.0,
+        "end": 12.5
+      }
+    ]
+  },
+  "rts-c1-02": {
+    "audioUrl": "/audio/rts/rts-c1-02.mp3",
+    "sentences": [
+      {
+        "id": 0,
+        "start": 0.0,
+        "end": 2.5
+      },
+      {
+        "id": 1,
+        "start": 2.5,
+        "end": 5.0
+      },
+      {
+        "id": 2,
+        "start": 5.0,
+        "end": 7.5
+      },
+      {
+        "id": 3,
+        "start": 7.5,
+        "end": 10.0
+      },
+      {
+        "id": 4,
+        "start": 10.0,
+        "end": 12.5
+      },
+      {
+        "id": 5,
+        "start": 12.5,
+        "end": 15.0
+      }
+    ]
+  },
+  "rts-c2-01": {
+    "audioUrl": "/audio/rts/rts-c2-01.mp3",
+    "sentences": [
+      {
+        "id": 0,
+        "start": 0.0,
+        "end": 2.5
+      },
+      {
+        "id": 1,
+        "start": 2.5,
+        "end": 5.0
+      },
+      {
+        "id": 2,
+        "start": 5.0,
+        "end": 7.5
+      },
+      {
+        "id": 3,
+        "start": 7.5,
+        "end": 10.0
+      }
+    ]
+  },
+  "rts-c2-02": {
+    "audioUrl": "/audio/rts/rts-c2-02.mp3",
+    "sentences": [
+      {
+        "id": 0,
+        "start": 0.0,
+        "end": 2.5
+      },
+      {
+        "id": 1,
+        "start": 2.5,
+        "end": 5.0
+      },
+      {
+        "id": 2,
+        "start": 5.0,
+        "end": 7.5
+      },
+      {
+        "id": 3,
+        "start": 7.5,
+        "end": 10.0
+      },
+      {
+        "id": 4,
+        "start": 10.0,
+        "end": 12.5
+      }
+    ]
+  },
+  "rts-c2-03": {
+    "audioUrl": "/audio/rts/rts-c2-03.mp3",
+    "sentences": [
+      {
+        "id": 0,
+        "start": 0.0,
+        "end": 2.5
+      },
+      {
+        "id": 1,
+        "start": 2.5,
+        "end": 5.0
+      },
+      {
+        "id": 2,
+        "start": 5.0,
+        "end": 7.5
+      },
+      {
+        "id": 3,
+        "start": 7.5,
+        "end": 10.0
+      },
+      {
+        "id": 4,
+        "start": 10.0,
+        "end": 12.5
+      },
+      {
+        "id": 5,
+        "start": 12.5,
+        "end": 15.0
+      }
+    ]
   }
 }

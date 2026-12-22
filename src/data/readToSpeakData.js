@@ -3,6 +3,7 @@
 // Input First (Listen -> Shadow -> Read) -> Output Second (Active Vocab + 5-Use Grid -> 4 Speaking Prompts)
 
 import { PALETTES } from "./extraLessons";
+import { RTS_EXTRA_UNITS } from "./readToSpeakExtra";
 
 const p = (idx) => PALETTES[idx % PALETTES.length];
 
@@ -10,10 +11,13 @@ export const RTS_LEVELS = [
   { id: "A2", label: "A2 · Foundation", descAr: "عادات يومية، صداقة، صحة، سفر، ووقت" },
   { id: "B1", label: "B1 · Core", descAr: "الصمود، العادات، الوحدة، وتطوير الذات" },
   { id: "B1+", label: "B1+ · Bridge", descAr: "الوعي الذاتي، الرواقية، والذكاء العاطفي" },
-  { id: "B2", label: "B2 · Advanced", descAr: "الإدراك، التركيز، والتفكير النقدي" },
+  { id: "B2", label: "B2 · Advanced", descAr: "الإدراك، التركيز، والتحيزات العقلية" },
+  { id: "B2+", label: "B2+ · Near-Fluent", descAr: "الهوية السردية، الإبداع، والأفكار العميقة" },
+  { id: "C1", label: "C1 · Mastery", descAr: "لغة القوة، التأثير، والتفكير الفلسفي" },
+  { id: "C2", label: "C2 · Fluency", descAr: "التفكير المباشر بالإنجليزية والارتجال بطلاقة" },
 ];
 
-export const RTS_UNITS = [
+const BASE_RTS_UNITS = [
   // ==================== A2 FOUNDATION (10 UNITS) ====================
   {
     id: "rts-a2-01",
@@ -620,3 +624,11 @@ export const RTS_UNITS = [
     ],
   },
 ];
+
+const LEVEL_ORDER = { A2: 1, B1: 2, "B1+": 3, B2: 4, "B2+": 5, C1: 6, C2: 7 };
+
+export const RTS_UNITS = [...BASE_RTS_UNITS, ...RTS_EXTRA_UNITS].sort((a, b) => {
+  const ld = (LEVEL_ORDER[a.level] || 99) - (LEVEL_ORDER[b.level] || 99);
+  if (ld !== 0) return ld;
+  return Number(a.number) - Number(b.number);
+});
