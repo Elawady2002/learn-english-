@@ -1,0 +1,940 @@
+import React, { useEffect, useMemo, useRef, useState } from "react";
+import { motion } from "framer-motion";
+import {
+  ArrowLeft,
+  BookOpen,
+  Check,
+  Eye,
+  EyeOff,
+  Headphones,
+  Lightbulb,
+  Mic,
+  MicOff,
+  Pause,
+  Play,
+  Repeat,
+  RotateCcw,
+  Sparkles,
+  Volume2,
+} from "lucide-react";
+import { soundEngine } from "../utils/soundEngine";
+
+const STEPS = [
+  { num: "01", label: "Listen", ar: "اسمع (النص مخفي)", phase: "INPUT" },
+  { num: "02", label: "Shadow", ar: "قلّد مع الصوت", phase: "INPUT" },
+  { num: "03", label: "Read", ar: "اقرأ بصوت عالي", phase: "INPUT" },
+  { num: "04", label: "Word Grid", ar: "فعّل الكلمات (5×)", phase: "OUTPUT" },
+  { num: "05", label: "Speak", ar: "جاوب بصوتك", phase: "OUTPUT" },
+];
+
+function splitSentences(paragraphs) {
+  const flat = [];
+  paragraphs.forEach((pText, pIdx) => {
+    const parts = pText.match(/[^.!?]+[.!?]+(?:\s|$)|[^.!?]+$/g) || [pText];
+    parts.forEach((raw) => {
+      const clean = raw.trim();
+      if (clean) {
+        flat.push({ id: flat.length, pIdx, text: clean });
+      }
+    });
+  });
+  return flat;
+}
+
+function escapeRegExp(s) {
+  return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+function matchesTargetWord(transcript, targetWord) {
+  const hay = (transcript || "").toLowerCase();
+  const needle = targetWord.toLowerCase().trim();
+  if (!needle) return false;
+  // Match exact word or common plural / -ed / -ing inflections
+  const root = needle.endsWith("e") && needle.length > 3 ? needle.slice(0, -1) : needle;
+  const rx = new RegExp(`\\b(${escapeRegExp(needle)}|${escapeRegExp(root)}(?:s|es|ed|ing|d)?)\\b`, "i");
+  return rx.test(hay);
+}
+
+export function ReadToSpeakUnit({
+  unit,
+  wordMarks = {},
+  onToggleWordMark,
+  onIncrementWordMark,
+  onBack,
+}) {
+  const theme = unit.theme;
+  const [activeStep, setActiveStep] = useState("01");
+  const [hidePassage, setHidePassage] = useState(false);
+
+  // Audio player state (sentence-by-sentence Web Speech with speed & repeat loops)
+  const sentences = useMemo(() => splitSentences(unit.paragraphs), [unit.paragraphs]);
+  const [isPlaying, setIsPlaying] = useState(false);
+  const [activeSentIdx, setActiveSentIdx] = useState(-1);
+  const [speed, setSpeed] = useState(1);
+  const [repeatTarget, setRepeatTarget] = useState(3);
+  const [currentRep, setCurrentRep] = useState(1);
+
+  // Vocabulary filters & inline tooltip
+  const [posFilter, setPosFilter] = useState("all");
+  const [revealedAr, setRevealedAr] = useState(() => new Set());
+  const [selectedWordInfo, setSelectedWordInfo] = useState(null);
+
+  // Speaking Prompts live mic state
+  const [activePromptIdx, setActivePromptIdx] = useState(null);
+  const [promptTranscripts, setPromptTranscripts] = useState({});
+  const [promptMatchedWords, setPromptMatchedWords] = useState({});
+  const [micError, setMicError] = useState("");
+
+  const playSessionRef = useRef(0);
+  const recRef = useRef(null);
+  const vocabSectionRef = useRef(null);
+  const speakSectionRef = useRef(null);
+
+  const stopAudio = () => {
+    playSessionRef.current += 1;
+    if ("speechSynthesis" in window) {
+      window.speechSynthesis.cancel();
+    }
+    setIsPlaying(false);
+    setActiveSentIdx(-1);
+  };
+
+  const stopMic = () => {
+    if (recRef.current) {
+      try {
+        recRef.current.stop();
+      } catch {}
+      recRef.current = null;
+    }
+    setActivePromptIdx(null);
+  };
+
+  useEffect(() => {
+    return () => {
+      stopAudio();
+      stopMic();
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const speakFrom = (startIndex = 0, repNum = 1, overrideSpeed = speed, overrideRepeat = repeatTarget) => {
+    if (!("speechSynthesis" in window) || sentences.length === 0) return;
+    window.speechSynthesis.cancel();
+    const sessionId = ++playSessionRef.current;
+    setIsPlaying(true);
+    setCurrentRep(repNum);
+
+    const runIndex = (i, rep) => {
+      if (playSessionRef.current !== sessionId) return;
+      if (i >= sentences.length) {
+        if (rep < overrideRepeat) {
+          setCurrentRep(rep + 1);
+          setTimeout(() => runIndex(0, rep + 1), 600);
+        } else {
+          setIsPlaying(false);
+          setActiveSentIdx(-1);
+          soundEngine.playSuccess();
+        }
+        return;
+      }
+
+      setActiveSentIdx(i);
+      const u = new SpeechSynthesisUtterance(sentences[i].text);
+      u.lang = "en-US";
+      u.rate = overrideSpeed;
+      const voices = window.speechSynthesis.getVoices();
+      const preferred =
+        voices.find((v) => /en-US/i.test(v.lang) && /(Samantha|Google US|Natural|Aria|Jenny)/i.test(v.name)) ||
+        voices.find((v) => /en-US/i.test(v.lang));
+      if (preferred) u.voice = preferred;
+
+      u.onend = () => {
+        if (playSessionRef.current !== sessionId) return;
+        setTimeout(() => runIndex(i + 1, rep), 160);
+      };
+      u.onerror = () => {
+        if (playSessionRef.current !== sessionId) return;
+        setIsPlaying(false);
+        setActiveSentIdx(-1);
+      };
+      window.speechSynthesis.speak(u);
+    };
+
+    runIndex(startIndex, repNum);
+  };
+
+  const handleStepClick = (stepNum) => {
+    setActiveStep(stepNum);
+    if (stepNum === "01") {
+      setHidePassage(true);
+      setRepeatTarget(3);
+    } else if (stepNum === "02") {
+      setHidePassage(false);
+      setRepeatTarget(3);
+    } else if (stepNum === "03") {
+      setHidePassage(false);
+      setRepeatTarget(1);
+    } else if (stepNum === "04") {
+      vocabSectionRef.current?.scrollIntoView({ behavior: "smooth" });
+    } else if (stepNum === "05") {
+      speakSectionRef.current?.scrollIntoView({ behavior: "smooth" });
+    }
+  };
+
+  // Highlight target vocabulary inside a sentence
+  const vocabRegex = useMemo(() => {
+    const words = [...unit.vocabulary]
+      .sort((a, b) => b.word.length - a.word.length)
+      .map((v) => escapeRegExp(v.word));
+    if (!words.length) return null;
+    return new RegExp(`\\b(${words.join("|")})(s|es|ed|ing|d)?\\b`, "gi");
+  }, [unit.vocabulary]);
+
+  const vocabByLower = useMemo(() => {
+    const m = new Map();
+    unit.vocabulary.forEach((v) => m.set(v.word.toLowerCase(), v));
+    return m;
+  }, [unit.vocabulary]);
+
+  const renderHighlightedText = (text) => {
+    if (!vocabRegex) return text;
+    const parts = [];
+    let last = 0;
+    let match;
+    const rx = new RegExp(vocabRegex.source, "gi");
+    while ((match = rx.exec(text)) !== null) {
+      if (match.index > last) {
+        parts.push(text.slice(last, match.index));
+      }
+      const fullMatch = match[0];
+      const base = match[1].toLowerCase();
+      const vObj = vocabByLower.get(base);
+      parts.push(
+        <span
+          key={`${match.index}-${fullMatch}`}
+          onClick={(e) => {
+            e.stopPropagation();
+            if (vObj) setSelectedWordInfo(vObj);
+          }}
+          className="cursor-pointer rounded px-1 font-extrabold underline decoration-2 underline-offset-4 transition hover:opacity-80"
+          style={{
+            backgroundColor: `${unit.color}22`,
+            color: unit.color,
+            textDecorationColor: unit.color,
+          }}
+          title={vObj ? vObj.meaningEn : undefined}
+        >
+          {fullMatch}
+        </span>
+      );
+      last = match.index + fullMatch.length;
+    }
+    if (last < text.length) parts.push(text.slice(last));
+    return parts;
+  };
+
+  // Word Tracking Grid stats
+  const totalUsesPossible = unit.vocabulary.length * 5;
+  const totalUsesDone = unit.vocabulary.reduce(
+    (sum, v) => sum + (wordMarks[`${unit.id}::${v.word}`] || 0),
+    0
+  );
+  const activatedCount = unit.vocabulary.filter(
+    (v) => (wordMarks[`${unit.id}::${v.word}`] || 0) >= 5
+  ).length;
+
+  const posOptions = useMemo(() => {
+    const set = new Set(unit.vocabulary.map((v) => v.pos));
+    return ["all", ...Array.from(set)];
+  }, [unit.vocabulary]);
+
+  const filteredVocab =
+    posFilter === "all"
+      ? unit.vocabulary
+      : unit.vocabulary.filter((v) => v.pos === posFilter);
+
+  // Live continuous mic for Speaking Prompts with AUTOMATIC target word detection!
+  const togglePromptMic = (pIdx) => {
+    if (activePromptIdx === pIdx) {
+      stopMic();
+      return;
+    }
+    stopAudio();
+    stopMic();
+    setMicError("");
+
+    const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+    if (!SR) {
+      setMicError("المتصفح مش بيدعم الميكروفون — جرّب Chrome أو Edge.");
+      return;
+    }
+
+    try {
+      const rec = new SR();
+      rec.lang = "en-US";
+      rec.interimResults = true;
+      rec.continuous = true;
+      recRef.current = rec;
+      setActivePromptIdx(pIdx);
+
+      let finalAcc = "";
+      const creditedInSession = new Set();
+
+      rec.onresult = (event) => {
+        let interim = "";
+        for (let i = event.resultIndex; i < event.results.length; i++) {
+          const t = event.results[i][0].transcript;
+          if (event.results[i].isFinal) {
+            finalAcc += t + " ";
+          } else {
+            interim += t;
+          }
+        }
+        const combined = (finalAcc + interim).trim();
+        setPromptTranscripts((prev) => ({ ...prev, [pIdx]: combined }));
+
+        // Detect any target vocabulary words spoken naturally!
+        const found = [];
+        unit.vocabulary.forEach((v) => {
+          if (matchesTargetWord(combined, v.word)) {
+            found.push(v.word);
+            if (!creditedInSession.has(v.word)) {
+              creditedInSession.add(v.word);
+              onIncrementWordMark(`${unit.id}::${v.word}`);
+              soundEngine.playKey(false);
+            }
+          }
+        });
+        setPromptMatchedWords((prev) => ({ ...prev, [pIdx]: found }));
+      };
+
+      rec.onerror = (e) => {
+        if (e.error !== "aborted") {
+          setMicError(
+            e.error === "not-allowed"
+              ? "اسمح للمتصفح باستخدام الميكروفون من شريط العنوان."
+              : "توقف الميكروفون — اضغط تاني لو حابب تكمل."
+          );
+        }
+        setActivePromptIdx(null);
+      };
+
+      rec.onend = () => {
+        setActivePromptIdx(null);
+        recRef.current = null;
+      };
+
+      rec.start();
+    } catch {
+      setMicError("تعذّر تشغيل الميكروفون.");
+      setActivePromptIdx(null);
+    }
+  };
+
+  return (
+    <div
+      className="min-h-screen text-[#f6f1e9] transition-colors duration-300"
+      style={{ backgroundColor: theme.pageBg }}
+    >
+      <div className="mx-auto max-w-4xl px-5 py-7 sm:px-8 sm:py-10">
+        {/* Top Navigation + Unit Header */}
+        <header className="flex flex-col gap-5">
+          <div className="flex items-center justify-between gap-4">
+            <button
+              type="button"
+              onClick={() => {
+                stopAudio();
+                stopMic();
+                onBack();
+              }}
+              className="inline-flex h-10 items-center gap-2 rounded-xl px-3.5 text-xs font-extrabold text-white transition hover:brightness-110 cursor-pointer"
+              style={{ backgroundColor: theme.surfaceBg }}
+            >
+              <ArrowLeft className="h-4 w-4" />
+              <span className="font-ar">كل الوحدات</span>
+            </button>
+
+            <div className="flex items-center gap-2 text-xs font-extrabold">
+              <span
+                className="rounded-lg px-2.5 py-1 text-white"
+                style={{ backgroundColor: unit.color }}
+              >
+                {unit.level} · Unit {unit.number}
+              </span>
+              <span
+                className="rounded-lg px-3 py-1 text-white/85 tabular-nums"
+                style={{ backgroundColor: theme.surfaceBg }}
+              >
+                {totalUsesDone} / {totalUsesPossible} uses
+              </span>
+            </div>
+          </div>
+
+          {/* Unit Banner */}
+          <div
+            className="flex flex-wrap items-center justify-between gap-4 rounded-3xl px-6 py-5 text-white"
+            style={{ backgroundColor: unit.color }}
+          >
+            <div className="text-left">
+              <p className="text-xs font-extrabold uppercase tracking-widest text-white/80">
+                {unit.topicEn}
+              </p>
+              <h1 className="mt-1 text-2xl font-extrabold sm:text-3xl">
+                {unit.titleEn}
+              </h1>
+              <p className="font-ar mt-0.5 text-sm font-bold text-white/90" dir="rtl">
+                {unit.titleAr}
+              </p>
+            </div>
+            <img
+              src={unit.illustration}
+              alt={unit.titleEn}
+              className="h-20 w-20 shrink-0 object-contain"
+            />
+          </div>
+
+          {/* 5-Step Read to Speak Method Guide Bar */}
+          <div
+            className="grid grid-cols-2 gap-2 rounded-2xl border border-white/10 p-2 sm:grid-cols-5"
+            style={{ backgroundColor: theme.surfaceBg }}
+          >
+            {STEPS.map((st) => {
+              const isAct = activeStep === st.num;
+              return (
+                <button
+                  key={st.num}
+                  type="button"
+                  onClick={() => handleStepClick(st.num)}
+                  className="flex cursor-pointer flex-col items-center rounded-xl px-2.5 py-2 text-center transition hover:brightness-110"
+                  style={
+                    isAct
+                      ? { backgroundColor: unit.color, color: "#ffffff" }
+                      : { backgroundColor: theme.pageBg, color: "rgba(255,255,255,0.75)" }
+                  }
+                >
+                  <span className="text-[10px] font-extrabold tracking-wider opacity-75">
+                    {st.num} · {st.phase}
+                  </span>
+                  <span className="mt-0.5 text-xs font-extrabold">{st.label}</span>
+                  <span className="font-ar mt-0.5 text-[10px] opacity-85" dir="rtl">
+                    {st.ar}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        </header>
+
+        {/* STEP 01-03: AUDIO NOTE PLAYER */}
+        <section
+          className="mt-6 rounded-3xl border border-white/10 p-5"
+          style={{ backgroundColor: theme.surfaceBg }}
+        >
+          <div className="flex flex-wrap items-center justify-between gap-4">
+            <div className="flex items-center gap-3">
+              <button
+                type="button"
+                onClick={() =>
+                  isPlaying ? stopAudio() : speakFrom(0, 1, speed, repeatTarget)
+                }
+                className="flex h-12 w-12 cursor-pointer items-center justify-center rounded-2xl text-white transition hover:brightness-110"
+                style={{ backgroundColor: unit.color }}
+                aria-label={isPlaying ? "Pause audio" : "Play audio"}
+              >
+                {isPlaying ? (
+                  <Pause className="h-5 w-5" />
+                ) : (
+                  <Play className="ml-0.5 h-5 w-5" />
+                )}
+              </button>
+              <div>
+                <div className="flex items-center gap-2">
+                  <span className="text-xs font-extrabold uppercase tracking-wider text-white/60">
+                    Audio Note
+                  </span>
+                  {isPlaying && (
+                    <span
+                      className="rounded-md px-2 py-0.5 text-[11px] font-extrabold text-white"
+                      style={{ backgroundColor: unit.color }}
+                    >
+                      Rep {currentRep} / {repeatTarget}
+                    </span>
+                  )}
+                </div>
+                <p className="font-ar text-xs font-semibold text-white/80" dir="rtl">
+                  {activeStep === "01"
+                    ? "اسمع 3–5 مرات والنص مخفي عشان تلقط الإيقاع."
+                    : activeStep === "02"
+                    ? "قلّد المتحدث في نفس اللحظة (Shadowing)."
+                    : "اضغط على أي جملة في المقال عشان تسمعها لوحدها."}
+                </p>
+              </div>
+            </div>
+
+            {/* Speed & Repeat Loop Controls */}
+            <div className="flex flex-wrap items-center gap-2">
+              <div
+                className="flex items-center gap-1 rounded-xl p-1"
+                style={{ backgroundColor: theme.pageBg }}
+              >
+                {[0.75, 1, 1.25].map((sp) => (
+                  <button
+                    key={sp}
+                    type="button"
+                    onClick={() => {
+                      setSpeed(sp);
+                      if (isPlaying) speakFrom(Math.max(0, activeSentIdx), currentRep, sp, repeatTarget);
+                    }}
+                    className="cursor-pointer rounded-lg px-2.5 py-1 text-xs font-extrabold transition"
+                    style={
+                      speed === sp
+                        ? { backgroundColor: unit.color, color: "#ffffff" }
+                        : { color: "rgba(255,255,255,0.65)" }
+                    }
+                  >
+                    {sp}×
+                  </button>
+                ))}
+              </div>
+
+              <div
+                className="flex items-center gap-1 rounded-xl p-1"
+                style={{ backgroundColor: theme.pageBg }}
+                title="Repeat loop"
+              >
+                <Repeat className="ml-1.5 h-3.5 w-3.5 text-white/50" />
+                {[1, 2, 3, 5].map((rep) => (
+                  <button
+                    key={rep}
+                    type="button"
+                    onClick={() => setRepeatTarget(rep)}
+                    className="cursor-pointer rounded-lg px-2 py-1 text-xs font-extrabold transition"
+                    style={
+                      repeatTarget === rep
+                        ? { backgroundColor: unit.color, color: "#ffffff" }
+                        : { color: "rgba(255,255,255,0.65)" }
+                    }
+                  >
+                    {rep}×
+                  </button>
+                ))}
+              </div>
+
+              <button
+                type="button"
+                onClick={() => speakFrom(0, 1, speed, repeatTarget)}
+                title="Restart audio"
+                className="inline-flex h-9 w-9 cursor-pointer items-center justify-center rounded-xl text-white/80 hover:text-white"
+                style={{ backgroundColor: theme.controlBg }}
+              >
+                <RotateCcw className="h-4 w-4" />
+              </button>
+            </div>
+          </div>
+        </section>
+
+        {/* READING PASSAGE (Warm Cream Editorial Paper) */}
+        <section className="mt-6 overflow-hidden rounded-3xl bg-[#f3ece1] text-[#1d1e24]">
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-black/10 px-6 py-4">
+            <div className="flex items-center gap-2">
+              <BookOpen className="h-4 w-4" style={{ color: unit.color }} />
+              <h2 className="text-sm font-extrabold uppercase tracking-wider">
+                Reading Passage
+              </h2>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => setHidePassage((v) => !v)}
+              className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl px-3.5 py-1.5 text-xs font-extrabold text-white transition hover:brightness-110"
+              style={{ backgroundColor: unit.color }}
+            >
+              {hidePassage ? (
+                <>
+                  <Eye className="h-3.5 w-3.5" />
+                  <span>Show Passage</span>
+                </>
+              ) : (
+                <>
+                  <EyeOff className="h-3.5 w-3.5" />
+                  <span>Hide Passage</span>
+                </>
+              )}
+            </button>
+          </div>
+
+          {hidePassage ? (
+            <div className="flex flex-col items-center justify-center gap-3 px-6 py-14 text-center">
+              <Headphones className="h-10 w-10 opacity-40" />
+              <p className="font-ar text-sm font-extrabold text-[#3c3833]" dir="rtl">
+                النص مخفي عشان تدرّب ودنك أولاً (Step 01 · Listen)
+              </p>
+              <p className="text-xs font-semibold text-[#6b645c]">
+                Listen 3–5 times, then click &ldquo;Show Passage&rdquo; to shadow and read aloud.
+              </p>
+            </div>
+          ) : (
+            <div className="space-y-4 px-6 py-6 text-left text-[17px] leading-[1.85] text-[#1d1e24] sm:px-8 sm:text-[18px]">
+              {unit.paragraphs.map((_, pIdx) => (
+                <p key={pIdx}>
+                  {sentences
+                    .filter((s) => s.pIdx === pIdx)
+                    .map((s) => {
+                      const isActiveSent = s.id === activeSentIdx;
+                      return (
+                        <span
+                          key={s.id}
+                          onClick={() => speakFrom(s.id, 1, speed, 1)}
+                          className={`cursor-pointer rounded-md px-0.5 transition-colors ${
+                            isActiveSent
+                              ? "bg-yellow-300/70"
+                              : "hover:bg-black/5"
+                          }`}
+                          title="Click to hear this sentence"
+                        >
+                          {renderHighlightedText(s.text)}{" "}
+                        </span>
+                      );
+                    })}
+                </p>
+              ))}
+
+              {/* Quick Inline Definition Popup when clicking a highlighted word */}
+              {selectedWordInfo && (
+                <div
+                  className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-2xl border-2 px-4 py-3 text-sm"
+                  style={{
+                    borderColor: unit.color,
+                    backgroundColor: "#ffffff",
+                  }}
+                >
+                  <div>
+                    <span
+                      className="font-extrabold"
+                      style={{ color: unit.color }}
+                    >
+                      {selectedWordInfo.word}
+                    </span>{" "}
+                    <span className="text-xs font-bold text-[#6b645c]">
+                      ({selectedWordInfo.pos})
+                    </span>{" "}
+                    — <span className="font-semibold">{selectedWordInfo.meaningEn}</span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setSelectedWordInfo(null)}
+                    className="cursor-pointer text-xs font-extrabold text-[#6b645c] hover:text-black"
+                  >
+                    ✕
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* Grammar Focus & Quick Tip Footer */}
+          <div className="grid grid-cols-1 gap-4 border-t border-black/10 bg-[#ebe2d3] px-6 py-5 sm:grid-cols-2 sm:px-8">
+            <div className="text-left">
+              <span
+                className="inline-block rounded-md px-2 py-0.5 text-[11px] font-extrabold uppercase text-white"
+                style={{ backgroundColor: unit.color }}
+              >
+                Grammar Focus
+              </span>
+              <h3 className="mt-2 text-sm font-extrabold">
+                {unit.grammarFocus.title}
+              </h3>
+              <p className="mt-1 text-xs leading-relaxed text-[#4b4640]">
+                {unit.grammarFocus.explanation}
+              </p>
+              <ul className="mt-2 space-y-1 text-xs font-bold text-[#1d1e24]">
+                {unit.grammarFocus.examples.map((ex, i) => (
+                  <li key={i}>• {ex}</li>
+                ))}
+              </ul>
+            </div>
+
+            <div className="flex flex-col justify-center rounded-2xl bg-[#f3ece1] p-4 text-left">
+              <div className="flex items-center gap-1.5 text-xs font-extrabold" style={{ color: unit.color }}>
+                <Lightbulb className="h-4 w-4" />
+                <span>Quick Tip</span>
+              </div>
+              <p className="mt-1.5 text-xs font-semibold leading-relaxed text-[#4b4640]">
+                {unit.quickTip}
+              </p>
+            </div>
+          </div>
+        </section>
+
+        {/* STEP 04: ACTIVE VOCABULARY + SIGNATURE WORD TRACKING GRID (5 USES = ACTIVATED) */}
+        <section
+          ref={vocabSectionRef}
+          className="mt-7 rounded-3xl border border-white/10 p-6"
+          style={{ backgroundColor: theme.surfaceBg }}
+        >
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/10 pb-4">
+            <div className="text-left">
+              <h2 className="text-lg font-extrabold text-white">
+                04 · Active Vocabulary &amp; Word Tracking Grid
+              </h2>
+              <p className="font-ar mt-0.5 text-xs font-semibold text-white/70" dir="rtl">
+                استخدم كل كلمة 5 مرات في كلامك (أو بالميكروفون تحت) عشان تتحول لـ Activated ✓
+              </p>
+            </div>
+
+            <div className="flex items-center gap-2">
+              <span className="rounded-xl bg-emerald-500/20 px-3 py-1.5 text-xs font-extrabold text-[#4ade80] tabular-nums">
+                {activatedCount} / {unit.vocabulary.length} Activated
+              </span>
+            </div>
+          </div>
+
+          {/* POS Filter Pills */}
+          <div className="mt-4 flex flex-wrap gap-1.5">
+            {posOptions.map((pos) => (
+              <button
+                key={pos}
+                type="button"
+                onClick={() => setPosFilter(pos)}
+                className="cursor-pointer rounded-xl px-3 py-1 text-xs font-extrabold capitalize transition"
+                style={
+                  posFilter === pos
+                    ? { backgroundColor: unit.color, color: "#ffffff" }
+                    : { backgroundColor: theme.pageBg, color: "rgba(255,255,255,0.7)" }
+                }
+              >
+                {pos}
+              </button>
+            ))}
+          </div>
+
+          {/* Vocabulary + 5-Use Tracking Rows */}
+          <div className="mt-4 flex flex-col gap-3">
+            {filteredVocab.map((v) => {
+              const key = `${unit.id}::${v.word}`;
+              const marks = wordMarks[key] || 0;
+              const isActivated = marks >= 5;
+              const showAr = revealedAr.has(v.word);
+
+              return (
+                <div
+                  key={v.word}
+                  className="flex flex-col justify-between gap-3 rounded-2xl border border-white/10 p-4 sm:flex-row sm:items-center"
+                  style={{
+                    backgroundColor: theme.pageBg,
+                    borderColor: isActivated
+                      ? "rgba(74, 222, 128, 0.45)"
+                      : "rgba(255,255,255,0.08)",
+                  }}
+                >
+                  <div className="min-w-0 flex-1 text-left">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => soundEngine.speakFallback(v.word, { rate: 0.95 })}
+                        className="inline-flex cursor-pointer items-center gap-1.5 text-base font-extrabold text-white hover:underline"
+                      >
+                        <span>{v.word}</span>
+                        <Volume2 className="h-3.5 w-3.5 opacity-60" />
+                      </button>
+                      <span className="rounded-md bg-white/10 px-2 py-0.5 text-[10px] font-bold text-white/75">
+                        {v.pos}
+                      </span>
+                      {isActivated && (
+                        <span className="rounded-md bg-emerald-500/20 px-2 py-0.5 text-[10px] font-extrabold text-[#4ade80]">
+                          Activated ✓
+                        </span>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setRevealedAr((prev) => {
+                            const next = new Set(prev);
+                            if (next.has(v.word)) next.delete(v.word);
+                            else next.add(v.word);
+                            return next;
+                          })
+                        }
+                        className="font-ar cursor-pointer rounded-md bg-white/5 px-2 py-0.5 text-[10px] font-bold text-white/60 hover:text-white"
+                        title="Optional Arabic hint"
+                      >
+                        {showAr ? v.meaningAr : "ع"}
+                      </button>
+                    </div>
+                    <p className="mt-1 text-xs font-semibold text-white/80">
+                      {v.meaningEn}
+                    </p>
+                    <p className="mt-0.5 text-xs italic text-white/55">
+                      &ldquo;{v.example}&rdquo;
+                    </p>
+                  </div>
+
+                  {/* 5 Clickable Checkboxes (Signature Word Tracking Grid) */}
+                  <div className="flex shrink-0 items-center gap-2">
+                    <div className="flex items-center gap-1.5">
+                      {[1, 2, 3, 4, 5].map((n) => {
+                        const checked = marks >= n;
+                        return (
+                          <button
+                            key={n}
+                            type="button"
+                            onClick={() => onToggleWordMark(key, n)}
+                            aria-label={`Mark use ${n} of 5 for ${v.word}`}
+                            className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-lg border-2 transition hover:scale-105"
+                            style={
+                              checked
+                                ? {
+                                    backgroundColor: isActivated
+                                      ? "#16a34a"
+                                      : unit.color,
+                                    borderColor: isActivated
+                                      ? "#4ade80"
+                                      : unit.color,
+                                    color: "#ffffff",
+                                  }
+                                : {
+                                    backgroundColor: "transparent",
+                                    borderColor: "rgba(255,255,255,0.22)",
+                                  }
+                            }
+                          >
+                            {checked && <Check className="h-3.5 w-3.5 stroke-[3]" />}
+                          </button>
+                        );
+                      })}
+                    </div>
+                    <span className="w-8 text-right text-xs font-extrabold text-white/70 tabular-nums">
+                      {marks}/5
+                    </span>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </section>
+
+        {/* STEP 05: 4 SPEAKING PROMPTS WITH AUTO-WORD-DETECTION SMART MIC */}
+        <section
+          ref={speakSectionRef}
+          className="mt-7 rounded-3xl border border-white/10 p-6"
+          style={{ backgroundColor: theme.surfaceBg }}
+        >
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/10 pb-4">
+            <div className="text-left">
+              <h2 className="text-lg font-extrabold text-white">
+                05 · Speaking Prompts
+              </h2>
+              <p className="font-ar mt-0.5 text-xs font-semibold text-white/70" dir="rtl">
+                جاوب بصوتك عن تجربتك الحقيقية — أي كلمة مستهدفة تنطقها هتتعلم أوتوماتيك في الجدول فوق!
+              </p>
+            </div>
+            <span
+              className="font-ar inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-extrabold text-white"
+              style={{ backgroundColor: unit.color }}
+            >
+              <Sparkles className="h-3.5 w-3.5" />
+              <span>تفعيل تلقائي بالكلام</span>
+            </span>
+          </div>
+
+          {micError && (
+            <p className="font-ar mt-3 text-right text-xs font-bold text-[#f87171]" dir="rtl">
+              {micError}
+            </p>
+          )}
+
+          <div className="mt-5 flex flex-col gap-4">
+            {unit.speakingPrompts.map((prompt, pIdx) => {
+              const isRec = activePromptIdx === pIdx;
+              const transcript = promptTranscripts[pIdx] || "";
+              const matched = promptMatchedWords[pIdx] || [];
+
+              return (
+                <motion.div
+                  key={pIdx}
+                  className="rounded-2xl border border-white/10 p-5 text-left"
+                  style={{
+                    backgroundColor: theme.pageBg,
+                    borderColor: isRec ? "#ef4444" : "rgba(255,255,255,0.08)",
+                  }}
+                >
+                  <div className="flex flex-wrap items-start justify-between gap-3">
+                    <div className="flex items-start gap-3">
+                      <span
+                        className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-xs font-extrabold text-white"
+                        style={{ backgroundColor: unit.color }}
+                      >
+                        {pIdx + 1}
+                      </span>
+                      <p className="text-base font-extrabold leading-snug text-white">
+                        {prompt}
+                      </p>
+                    </div>
+
+                    <div className="flex shrink-0 items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => soundEngine.speakFallback(prompt, { rate: 0.96 })}
+                        className="inline-flex h-10 w-10 cursor-pointer items-center justify-center rounded-xl text-white/80 hover:text-white"
+                        style={{ backgroundColor: theme.controlBg }}
+                        title="Hear prompt"
+                      >
+                        <Volume2 className="h-4 w-4" />
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => togglePromptMic(pIdx)}
+                        className={`inline-flex h-10 cursor-pointer items-center gap-2 rounded-xl px-4 text-xs font-extrabold text-white transition hover:brightness-110 ${
+                          isRec ? "animate-pulse ring-2 ring-red-400" : ""
+                        }`}
+                        style={{
+                          backgroundColor: isRec ? "#dc2626" : unit.color,
+                        }}
+                      >
+                        {isRec ? (
+                          <>
+                            <MicOff className="h-4 w-4" />
+                            <span className="font-ar">إيقاف</span>
+                          </>
+                        ) : (
+                          <>
+                            <Mic className="h-4 w-4" />
+                            <span className="font-ar">جاوب بصوتك</span>
+                          </>
+                        )}
+                      </button>
+                    </div>
+                  </div>
+
+                  {transcript && (
+                    <div className="mt-4 rounded-xl bg-black/25 p-3.5">
+                      <p className="text-sm font-semibold leading-relaxed text-white/90">
+                        &ldquo;{transcript}&rdquo;
+                      </p>
+                      {matched.length > 0 && (
+                        <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
+                          <span className="font-ar text-[11px] font-extrabold text-[#4ade80]">
+                            كلمات اتفعّلت تلقائياً (+1):
+                          </span>
+                          {matched.map((w) => (
+                            <span
+                              key={w}
+                              className="rounded-md bg-emerald-500/20 px-2 py-0.5 text-xs font-extrabold text-[#4ade80]"
+                            >
+                              {w} ✓
+                            </span>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </motion.div>
+              );
+            })}
+          </div>
+        </section>
+      </div>
+    </div>
+  );
+}
