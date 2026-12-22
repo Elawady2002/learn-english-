@@ -77,10 +77,13 @@ export function ReadToSpeakUnit({
   const [audioTime, setAudioTime] = useState(0);
   const [audioDuration, setAudioDuration] = useState(0);
 
-  // Vocabulary filters & inline tooltip
+  // Vocabulary filters & inline tooltip + highlight-to-translate popover
   const [posFilter, setPosFilter] = useState("all");
   const [revealedAr, setRevealedAr] = useState(() => new Set());
   const [selectedWordInfo, setSelectedWordInfo] = useState(null);
+  const [selPopup, setSelPopup] = useState(null); // { text, ar, loading, x, y }
+  const passageBoxRef = useRef(null);
+  const translateCacheRef = useRef(new Map());
 
   // Speaking Prompts live mic state
   const [activePromptIdx, setActivePromptIdx] = useState(null);
@@ -274,6 +277,81 @@ export function ReadToSpeakUnit({
     unit.vocabulary.forEach((v) => m.set(v.word.toLowerCase(), v));
     return m;
   }, [unit.vocabulary]);
+
+  const handlePassageSelection = async () => {
+    const sel = window.getSelection();
+    if (!sel || sel.isCollapsed) return;
+    const text = sel.toString().replace(/\s+/g, " ").trim();
+    if (text.length < 2 || text.length > 420) return;
+
+    const box = passageBoxRef.current;
+    if (!box) return;
+    const range = sel.getRangeAt(0);
+    if (!box.contains(range.commonAncestorContainer)) return;
+
+    const rect = range.getBoundingClientRect();
+    const boxRect = box.getBoundingClientRect();
+    const x = Math.max(
+      140,
+      Math.min(boxRect.width - 140, rect.left - boxRect.left + rect.width / 2)
+    );
+    const y = Math.max(8, rect.top - boxRect.top - 10);
+
+    // Check local vocabulary dictionary first for 0ms instant match
+    const lower = text.toLowerCase().replace(/^[^a-z]+|[^a-z]+$/gi, "");
+    const localVocab = vocabByLower.get(lower);
+    if (localVocab) {
+      setSelPopup({
+        text,
+        ar: localVocab.meaningAr,
+        enDef: localVocab.meaningEn,
+        loading: false,
+        x,
+        y,
+      });
+      return;
+    }
+
+    // Check in-memory cache
+    const cached = translateCacheRef.current.get(text);
+    if (cached) {
+      setSelPopup({ text, ar: cached, loading: false, x, y });
+      return;
+    }
+
+    setSelPopup({ text, ar: "", loading: true, x, y });
+    try {
+      const url = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=en&tl=ar&dt=t&q=${encodeURIComponent(
+        text
+      )}`;
+      const res = await fetch(url);
+      if (res.ok) {
+        const data = await res.json();
+        const ar = (data?.[0] || [])
+          .map((seg) => seg?.[0] || "")
+          .join("")
+          .trim();
+        if (ar) {
+          translateCacheRef.current.set(text, ar);
+          setSelPopup((prev) =>
+            prev && prev.text === text ? { ...prev, ar, loading: false } : prev
+          );
+          return;
+        }
+      }
+      setSelPopup((prev) =>
+        prev && prev.text === text
+          ? { ...prev, ar: "تعذّرت الترجمة اللحظية — جرّب تاني.", loading: false }
+          : prev
+      );
+    } catch {
+      setSelPopup((prev) =>
+        prev && prev.text === text
+          ? { ...prev, ar: "تأكد من الاتصال بالإنترنت للترجمة.", loading: false }
+          : prev
+      );
+    }
+  };
 
   const renderHighlightedText = (text) => {
     if (!vocabRegex) return text;
@@ -678,7 +756,75 @@ export function ReadToSpeakUnit({
               </p>
             </div>
           ) : (
-            <div className="space-y-4 px-6 py-6 text-left text-[17px] leading-[1.85] text-[#1d1e24] sm:px-8 sm:text-[18px]">
+            <div
+              ref={passageBoxRef}
+              onMouseUp={handlePassageSelection}
+              onTouchEnd={handlePassageSelection}
+              className="relative space-y-4 px-6 py-6 text-left text-[17px] leading-[1.85] text-[#1d1e24] sm:px-8 sm:text-[18px]"
+            >
+              {/* Floating Highlight-to-Translate Popover (for ANY selected word or full sentence!) */}
+              {selPopup && (
+                <div
+                  style={{
+                    left: `${selPopup.x}px`,
+                    top: `${selPopup.y}px`,
+                    transform: "translate(-50%, -100%)",
+                    borderColor: unit.color,
+                  }}
+                  className="absolute z-30 w-72 max-w-[90%] rounded-2xl border-2 bg-[#1d1e24] p-3.5 text-[#f6f1e9] shadow-xl sm:w-80"
+                  onMouseUp={(e) => e.stopPropagation()}
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <p className="line-clamp-2 text-xs font-bold text-white/75" dir="ltr">
+                      &ldquo;{selPopup.text}&rdquo;
+                    </p>
+                    <div className="flex shrink-0 items-center gap-1">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          soundEngine.speakFallback(selPopup.text, { rate: 0.95 })
+                        }
+                        className="inline-flex h-6 w-6 cursor-pointer items-center justify-center rounded-md bg-white/10 text-white hover:bg-white/20"
+                        title="Listen"
+                      >
+                        <Volume2 className="h-3.5 w-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setSelPopup(null)}
+                        className="inline-flex h-6 w-6 cursor-pointer items-center justify-center rounded-md bg-white/10 text-xs font-bold text-white/75 hover:text-white"
+                      >
+                        ✕
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="mt-2 border-t border-white/10 pt-2 text-right" dir="rtl">
+                    {selPopup.loading ? (
+                      <p className="font-ar text-xs font-bold text-white/60">
+                        جاري الترجمة...
+                      </p>
+                    ) : (
+                      <p
+                        className="font-ar text-sm font-extrabold leading-relaxed"
+                        style={{ color: theme.translationBg }}
+                      >
+                        {selPopup.ar}
+                      </p>
+                    )}
+                    {selPopup.enDef && (
+                      <p className="mt-1 text-left text-[11px] font-semibold text-white/65" dir="ltr">
+                        {selPopup.enDef}
+                      </p>
+                    )}
+                  </div>
+                </div>
+              )}
+
+              <p className="font-ar text-right text-xs font-bold text-[#6b645c]" dir="rtl">
+                💡 ظـلّـل (Highlight) أي كلمة أو جملة كاملة بالماوس عشان تظهرلك ترجمتها فوراً
+              </p>
+
               {unit.paragraphs.map((_, pIdx) => (
                 <p key={pIdx}>
                   {sentences
@@ -688,13 +834,18 @@ export function ReadToSpeakUnit({
                       return (
                         <span
                           key={s.id}
-                          onClick={() => playSingleSentence(s.id)}
+                          onClick={() => {
+                            const sel = window.getSelection();
+                            if (sel && !sel.isCollapsed) return;
+                            setSelPopup(null);
+                            playSingleSentence(s.id);
+                          }}
                           className={`cursor-pointer rounded-md px-0.5 transition-colors ${
                             isActiveSent
                               ? "bg-yellow-300/70"
                               : "hover:bg-black/5"
                           }`}
-                          title="Click to hear this sentence"
+                          title="Click to hear this sentence, or highlight to translate"
                         >
                           {renderHighlightedText(s.text)}{" "}
                         </span>
@@ -712,17 +863,22 @@ export function ReadToSpeakUnit({
                     backgroundColor: "#ffffff",
                   }}
                 >
-                  <div>
-                    <span
-                      className="font-extrabold"
-                      style={{ color: unit.color }}
-                    >
-                      {selectedWordInfo.word}
-                    </span>{" "}
-                    <span className="text-xs font-bold text-[#6b645c]">
-                      ({selectedWordInfo.pos})
-                    </span>{" "}
-                    — <span className="font-semibold">{selectedWordInfo.meaningEn}</span>
+                  <div className="flex flex-col gap-1">
+                    <div>
+                      <span
+                        className="font-extrabold"
+                        style={{ color: unit.color }}
+                      >
+                        {selectedWordInfo.word}
+                      </span>{" "}
+                      <span className="text-xs font-bold text-[#6b645c]">
+                        ({selectedWordInfo.pos})
+                      </span>{" "}
+                      — <span className="font-semibold">{selectedWordInfo.meaningEn}</span>
+                    </div>
+                    <p className="font-ar text-right text-sm font-extrabold text-[#1d1e24]" dir="rtl">
+                      {selectedWordInfo.meaningAr}
+                    </p>
                   </div>
                   <button
                     type="button"
