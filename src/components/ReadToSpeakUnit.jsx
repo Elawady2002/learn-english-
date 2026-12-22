@@ -66,13 +66,16 @@ export function ReadToSpeakUnit({
   const [activeStep, setActiveStep] = useState("01");
   const [hidePassage, setHidePassage] = useState(false);
 
-  // Audio player state (sentence-by-sentence Web Speech with speed & repeat loops)
+  // Real studio neural MP3 player state (with synced sentence timings & repeat loops)
   const sentences = useMemo(() => splitSentences(unit.paragraphs), [unit.paragraphs]);
   const [isPlaying, setIsPlaying] = useState(false);
   const [activeSentIdx, setActiveSentIdx] = useState(-1);
   const [speed, setSpeed] = useState(1);
   const [repeatTarget, setRepeatTarget] = useState(3);
   const [currentRep, setCurrentRep] = useState(1);
+  const [sentTimings, setSentTimings] = useState([]);
+  const [audioTime, setAudioTime] = useState(0);
+  const [audioDuration, setAudioDuration] = useState(0);
 
   // Vocabulary filters & inline tooltip
   const [posFilter, setPosFilter] = useState("all");
@@ -85,15 +88,107 @@ export function ReadToSpeakUnit({
   const [promptMatchedWords, setPromptMatchedWords] = useState({});
   const [micError, setMicError] = useState("");
 
-  const playSessionRef = useRef(0);
+  const audioRef = useRef(null);
+  const singleStopAtRef = useRef(null);
+  const repeatTargetRef = useRef(repeatTarget);
+  const currentRepRef = useRef(currentRep);
+  const sentTimingsRef = useRef([]);
   const recRef = useRef(null);
   const vocabSectionRef = useRef(null);
   const speakSectionRef = useRef(null);
 
+  useEffect(() => {
+    repeatTargetRef.current = repeatTarget;
+  }, [repeatTarget]);
+
+  useEffect(() => {
+    currentRepRef.current = currentRep;
+  }, [currentRep]);
+
+  useEffect(() => {
+    sentTimingsRef.current = sentTimings;
+  }, [sentTimings]);
+
+  // Load studio neural MP3 + exact sentence timestamps
+  useEffect(() => {
+    let alive = true;
+    fetch("/audio/rts/timings.json")
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data) => {
+        if (!alive || !data || !data[unit.id]) return;
+        setSentTimings(data[unit.id].sentences || []);
+      })
+      .catch(() => {});
+
+    const el = new Audio(`/audio/rts/${unit.id}.mp3`);
+    el.preload = "auto";
+    audioRef.current = el;
+
+    const onLoaded = () => {
+      if (!alive) return;
+      setAudioDuration(el.duration || 0);
+    };
+
+    const onTimeUpdate = () => {
+      if (!alive) return;
+      const t = el.currentTime;
+      setAudioTime(t);
+
+      // If playing a single clicked sentence, stop cleanly at its end
+      if (singleStopAtRef.current !== null && t >= singleStopAtRef.current) {
+        singleStopAtRef.current = null;
+        el.pause();
+        setIsPlaying(false);
+        setActiveSentIdx(-1);
+        return;
+      }
+
+      const timings = sentTimingsRef.current;
+      if (timings.length > 0) {
+        const found = timings.findIndex((st) => t >= st.start && t < st.end);
+        if (found !== -1) setActiveSentIdx(found);
+      }
+    };
+
+    const onEnded = () => {
+      if (!alive) return;
+      singleStopAtRef.current = null;
+      if (currentRepRef.current < repeatTargetRef.current) {
+        const nextRep = currentRepRef.current + 1;
+        setCurrentRep(nextRep);
+        currentRepRef.current = nextRep;
+        setTimeout(() => {
+          if (!alive || !audioRef.current) return;
+          audioRef.current.currentTime = 0;
+          audioRef.current.play().catch(() => {});
+        }, 450);
+      } else {
+        setIsPlaying(false);
+        setActiveSentIdx(-1);
+        soundEngine.playSuccess();
+      }
+    };
+
+    el.addEventListener("loadedmetadata", onLoaded);
+    el.addEventListener("timeupdate", onTimeUpdate);
+    el.addEventListener("ended", onEnded);
+
+    return () => {
+      alive = false;
+      el.pause();
+      el.removeEventListener("loadedmetadata", onLoaded);
+      el.removeEventListener("timeupdate", onTimeUpdate);
+      el.removeEventListener("ended", onEnded);
+      audioRef.current = null;
+      stopMic();
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [unit.id]);
+
   const stopAudio = () => {
-    playSessionRef.current += 1;
-    if ("speechSynthesis" in window) {
-      window.speechSynthesis.cancel();
+    singleStopAtRef.current = null;
+    if (audioRef.current) {
+      audioRef.current.pause();
     }
     setIsPlaying(false);
     setActiveSentIdx(-1);
@@ -109,58 +204,42 @@ export function ReadToSpeakUnit({
     setActivePromptIdx(null);
   };
 
-  useEffect(() => {
-    return () => {
-      stopAudio();
-      stopMic();
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  const playFullAudio = (restart = false, overrideSpeed = speed) => {
+    const el = audioRef.current;
+    if (!el) return;
+    singleStopAtRef.current = null;
+    el.playbackRate = overrideSpeed;
+    if (restart || el.ended || el.currentTime >= (el.duration || 0) - 0.1) {
+      el.currentTime = 0;
+      setCurrentRep(1);
+      currentRepRef.current = 1;
+    }
+    el.play()
+      .then(() => setIsPlaying(true))
+      .catch(() => {});
+  };
 
-  const speakFrom = (startIndex = 0, repNum = 1, overrideSpeed = speed, overrideRepeat = repeatTarget) => {
-    if (!("speechSynthesis" in window) || sentences.length === 0) return;
-    window.speechSynthesis.cancel();
-    const sessionId = ++playSessionRef.current;
-    setIsPlaying(true);
-    setCurrentRep(repNum);
+  const playSingleSentence = (sentIdx) => {
+    const el = audioRef.current;
+    const timing = sentTimings[sentIdx];
+    if (!el || !timing) {
+      soundEngine.speakFallback(sentences[sentIdx]?.text || "", { rate: speed });
+      return;
+    }
+    singleStopAtRef.current = timing.end;
+    el.playbackRate = speed;
+    el.currentTime = Math.max(0, timing.start);
+    setActiveSentIdx(sentIdx);
+    el.play()
+      .then(() => setIsPlaying(true))
+      .catch(() => {});
+  };
 
-    const runIndex = (i, rep) => {
-      if (playSessionRef.current !== sessionId) return;
-      if (i >= sentences.length) {
-        if (rep < overrideRepeat) {
-          setCurrentRep(rep + 1);
-          setTimeout(() => runIndex(0, rep + 1), 600);
-        } else {
-          setIsPlaying(false);
-          setActiveSentIdx(-1);
-          soundEngine.playSuccess();
-        }
-        return;
-      }
-
-      setActiveSentIdx(i);
-      const u = new SpeechSynthesisUtterance(sentences[i].text);
-      u.lang = "en-US";
-      u.rate = overrideSpeed;
-      const voices = window.speechSynthesis.getVoices();
-      const preferred =
-        voices.find((v) => /en-US/i.test(v.lang) && /(Samantha|Google US|Natural|Aria|Jenny)/i.test(v.name)) ||
-        voices.find((v) => /en-US/i.test(v.lang));
-      if (preferred) u.voice = preferred;
-
-      u.onend = () => {
-        if (playSessionRef.current !== sessionId) return;
-        setTimeout(() => runIndex(i + 1, rep), 160);
-      };
-      u.onerror = () => {
-        if (playSessionRef.current !== sessionId) return;
-        setIsPlaying(false);
-        setActiveSentIdx(-1);
-      };
-      window.speechSynthesis.speak(u);
-    };
-
-    runIndex(startIndex, repNum);
+  const formatTime = (secs) => {
+    if (!secs || !isFinite(secs)) return "0:00";
+    const m = Math.floor(secs / 60);
+    const s = Math.floor(secs % 60);
+    return `${m}:${String(s).padStart(2, "0")}`;
   };
 
   const handleStepClick = (stepNum) => {
@@ -435,7 +514,7 @@ export function ReadToSpeakUnit({
               <button
                 type="button"
                 onClick={() =>
-                  isPlaying ? stopAudio() : speakFrom(0, 1, speed, repeatTarget)
+                  isPlaying ? stopAudio() : playFullAudio(false, speed)
                 }
                 className="flex h-12 w-12 cursor-pointer items-center justify-center rounded-2xl text-white transition hover:brightness-110"
                 style={{ backgroundColor: unit.color }}
@@ -451,6 +530,9 @@ export function ReadToSpeakUnit({
                 <div className="flex items-center gap-2">
                   <span className="text-xs font-extrabold uppercase tracking-wider text-white/60">
                     Audio Note
+                  </span>
+                  <span className="text-[11px] font-bold text-white/55 tabular-nums">
+                    {formatTime(audioTime)} / {formatTime(audioDuration)}
                   </span>
                   {isPlaying && (
                     <span
@@ -483,7 +565,7 @@ export function ReadToSpeakUnit({
                     type="button"
                     onClick={() => {
                       setSpeed(sp);
-                      if (isPlaying) speakFrom(Math.max(0, activeSentIdx), currentRep, sp, repeatTarget);
+                      if (audioRef.current) audioRef.current.playbackRate = sp;
                     }}
                     className="cursor-pointer rounded-lg px-2.5 py-1 text-xs font-extrabold transition"
                     style={
@@ -522,7 +604,7 @@ export function ReadToSpeakUnit({
 
               <button
                 type="button"
-                onClick={() => speakFrom(0, 1, speed, repeatTarget)}
+                onClick={() => playFullAudio(true, speed)}
                 title="Restart audio"
                 className="inline-flex h-9 w-9 cursor-pointer items-center justify-center rounded-xl text-white/80 hover:text-white"
                 style={{ backgroundColor: theme.controlBg }}
@@ -530,6 +612,28 @@ export function ReadToSpeakUnit({
                 <RotateCcw className="h-4 w-4" />
               </button>
             </div>
+          </div>
+
+          {/* Clickable Audio Progress Scrubber */}
+          <div
+            onClick={(e) => {
+              const el = audioRef.current;
+              if (!el || !audioDuration) return;
+              const rect = e.currentTarget.getBoundingClientRect();
+              const ratio = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
+              el.currentTime = ratio * audioDuration;
+              setAudioTime(el.currentTime);
+            }}
+            className="mt-4 h-2 w-full cursor-pointer overflow-hidden rounded-full"
+            style={{ backgroundColor: theme.pageBg }}
+          >
+            <div
+              className="h-full rounded-full transition-all duration-100"
+              style={{
+                width: `${audioDuration ? Math.min(100, (audioTime / audioDuration) * 100) : 0}%`,
+                backgroundColor: unit.color,
+              }}
+            />
           </div>
         </section>
 
@@ -584,7 +688,7 @@ export function ReadToSpeakUnit({
                       return (
                         <span
                           key={s.id}
-                          onClick={() => speakFrom(s.id, 1, speed, 1)}
+                          onClick={() => playSingleSentence(s.id)}
                           className={`cursor-pointer rounded-md px-0.5 transition-colors ${
                             isActiveSent
                               ? "bg-yellow-300/70"
