@@ -146,10 +146,15 @@ export function PracticeArena({
 
   useEffect(() => {
     soundEngine.sfxEnabled = sfxOn;
+    if (!sfxOn) {
+      soundEngine.stopVoice();
+      setIsSpeaking(false);
+    }
   }, [sfxOn]);
 
-  const playCurrentAudio = (overrideSlow) => {
+  const playCurrentAudio = (overrideSlow, { manual = false } = {}) => {
     if (!sentence) return;
+    if (!manual && !sfxOn) return;
     const useSlow = typeof overrideSlow === "boolean" ? overrideSlow : slowMode;
     soundEngine.playSegment(lesson.audioUrl, sentence.start, sentence.end, {
       rate: useSlow ? 0.75 : 1,
@@ -286,7 +291,7 @@ export function PracticeArena({
       }
       if (e.key === "ArrowRight") {
         e.preventDefault();
-        playCurrentAudio();
+        playCurrentAudio(undefined, { manual: true });
         return;
       }
       if (e.key === "Tab") {
@@ -390,8 +395,8 @@ export function PracticeArena({
             <button
               type="button"
               onClick={() => setSfxOn((v) => !v)}
-              title="Keyboard sounds"
-              aria-label="Toggle keyboard sounds"
+              title={sfxOn ? "Mute auto-voice & keyboard sounds" : "Unmute sounds"}
+              aria-label="Toggle auto-voice and keyboard sounds"
               className="inline-flex h-10 w-10 cursor-pointer items-center justify-center rounded-xl text-[#f6f1e9] transition hover:brightness-110"
               style={{ backgroundColor: theme.surfaceBg }}
             >
@@ -711,7 +716,7 @@ export function PracticeArena({
           <div className="flex items-center gap-2">
             <button
               type="button"
-              onClick={() => playCurrentAudio()}
+              onClick={() => playCurrentAudio(undefined, { manual: true })}
               title="Listen (→)"
               aria-label="Listen"
               className="inline-flex h-11 w-11 cursor-pointer items-center justify-center rounded-xl text-white transition hover:brightness-110"
@@ -749,7 +754,7 @@ export function PracticeArena({
               onClick={() => {
                 const next = !slowMode;
                 setSlowMode(next);
-                playCurrentAudio(next);
+                playCurrentAudio(next, { manual: true });
               }}
               title="Audio speed"
               className="inline-flex h-11 cursor-pointer items-center rounded-xl px-3.5 text-xs font-extrabold transition hover:brightness-110"
