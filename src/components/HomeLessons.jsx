@@ -1,20 +1,25 @@
 import React, { useMemo, useState } from "react";
 import { motion } from "framer-motion";
 import { CheckCircle2, Lock, Search } from "lucide-react";
+import { RTS_LEVELS, RTS_UNITS } from "../data/readToSpeakData";
 
 export function HomeLessons({
   books,
   activeBookId,
   onSelectBook,
   onOpenLesson,
+  onOpenRtsUnit,
   completedIds,
   lessonCounts = {},
   finishedLessons = new Set(),
+  rtsWordMarks = {},
 }) {
   const [query, setQuery] = useState("");
+  const [rtsLevel, setRtsLevel] = useState("A2");
+  const isRts = activeBookId === "read-to-speak";
   const activeBook = books.find((b) => b.id === activeBookId) || books[0];
 
-  // Strict sequential unlock: Lesson 0 is unlocked; Lesson i unlocks once Lesson i-1 is finished.
+  // Strict sequential unlock for 5500 Sentences tab
   const { unlockedSet, prevLessonMap } = useMemo(() => {
     const set = new Set();
     const prevMap = new Map();
@@ -44,6 +49,20 @@ export function HomeLessons({
     );
   }, [activeBook.lessons, query]);
 
+  const filteredRtsUnits = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    return RTS_UNITS.filter((u) => {
+      if (u.level !== rtsLevel) return false;
+      if (!q) return true;
+      return (
+        u.titleEn.toLowerCase().includes(q) ||
+        u.titleAr.toLowerCase().includes(q) ||
+        u.topicEn.toLowerCase().includes(q) ||
+        u.number.includes(q)
+      );
+    });
+  }, [rtsLevel, query]);
+
   const totalSentences = activeBook.lessons.reduce(
     (sum, l) => sum + Math.max(l.sentences.length, lessonCounts[l.id]?.count || 0),
     0
@@ -60,6 +79,24 @@ export function HomeLessons({
     return sum + l.sentences.filter((s) => completedIds.has(s.id)).length;
   }, 0);
 
+  const rtsTotalUses = useMemo(
+    () => RTS_UNITS.reduce((sum, u) => sum + u.vocabulary.length * 5, 0),
+    []
+  );
+  const rtsDoneUses = useMemo(
+    () =>
+      RTS_UNITS.reduce(
+        (sum, u) =>
+          sum +
+          u.vocabulary.reduce(
+            (s, v) => s + (rtsWordMarks[`${u.id}::${v.word}`] || 0),
+            0
+          ),
+        0
+      ),
+    [rtsWordMarks]
+  );
+
   return (
     <div className="min-h-screen bg-[#1d1e24] text-[#f6f1e9]">
       <div className="mx-auto max-w-6xl px-5 py-9 sm:px-8 sm:py-12">
@@ -75,7 +112,10 @@ export function HomeLessons({
                 <button
                   key={book.id}
                   type="button"
-                  onClick={() => onSelectBook(book.id)}
+                  onClick={() => {
+                    setQuery("");
+                    onSelectBook(book.id);
+                  }}
                   className={`relative z-10 cursor-pointer rounded-xl px-5 py-2.5 text-sm font-bold transition-colors ${
                     isActive
                       ? "text-[#1d1e24]"
@@ -102,146 +142,266 @@ export function HomeLessons({
                 type="text"
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
-                placeholder={`ابحث في ${activeBook.lessons.length} موضوع...`}
+                placeholder={
+                  isRts
+                    ? "ابحث في وحدات Read to Speak..."
+                    : `ابحث في ${activeBook.lessons.length} موضوع...`
+                }
                 className="font-ar w-full rounded-xl bg-[#272932] py-2 pr-9 pl-3 text-xs font-semibold text-[#f3ece1] placeholder-[#8d8880] outline-none ring-1 ring-white/5 focus:ring-white/25"
               />
             </div>
             <span className="shrink-0 rounded-xl bg-[#272932] px-3 py-2 text-xs font-extrabold text-[#f3ece1] tabular-nums">
-              {completedCount} / {totalSentences}
+              {isRts
+                ? `${rtsDoneUses} / ${rtsTotalUses}`
+                : `${completedCount} / ${totalSentences}`}
             </span>
           </div>
         </header>
 
-        {/* Book-Style Lesson Grid with Strict Sequential Unlock */}
-        <motion.div
-          key={activeBook.id}
-          initial={{ opacity: 0, y: 10 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.24 }}
-          className="mt-8 grid grid-cols-1 gap-6 md:grid-cols-2 lg:grid-cols-3"
-        >
-          {filteredLessons.map((lesson) => {
-            const isUnlocked = unlockedSet.has(lesson.id);
-            const isMastered = finishedLessons.has(lesson.id);
-            const prevLesson = prevLessonMap.get(lesson.id);
-
-            const fullCount = Math.max(
-              lesson.sentences.length,
-              lessonCounts[lesson.id]?.count || 0
-            );
-            const prefix = `l${Number(lesson.number)}-`;
-            let doneCount = 0;
-            if (lessonCounts[lesson.id]?.count > lesson.sentences.length) {
-              completedIds.forEach((id) => {
-                if (id.startsWith(prefix)) doneCount++;
-              });
-            } else {
-              doneCount = lesson.sentences.filter((s) =>
-                completedIds.has(s.id)
-              ).length;
-            }
-            const totalCount = fullCount;
-            const pct =
-              totalCount > 0 ? Math.round((doneCount / totalCount) * 100) : 0;
-
-            return (
-              <motion.article
-                key={lesson.id}
-                whileHover={isUnlocked ? { y: -4 } : undefined}
-                transition={{ duration: 0.18 }}
-                onClick={() => isUnlocked && onOpenLesson(lesson)}
-                aria-disabled={!isUnlocked}
-                className={`group relative flex flex-col overflow-hidden rounded-[26px] border border-white/10 bg-[#f3ece1] text-[#1d1e24] transition-colors ${
-                  isUnlocked
-                    ? "cursor-pointer hover:border-white/25"
-                    : "cursor-not-allowed opacity-55 grayscale-[35%]"
-                }`}
-              >
-                {/* Signature Flat Lesson Header Banner */}
-                <div
-                  className="flex items-center justify-between gap-3 px-5 py-5"
-                  style={{ backgroundColor: lesson.color }}
-                >
-                  <div className="min-w-0 text-left">
-                    <div className="flex items-center gap-2">
-                      <span className="inline-block rounded-md bg-black/20 px-2 py-0.5 text-[11px] font-extrabold tracking-widest text-white">
-                        {lesson.number}
-                      </span>
-                      {isMastered && (
-                        <span className="inline-flex items-center gap-1 rounded-md bg-emerald-500 px-2 py-0.5 text-[11px] font-extrabold text-white">
-                          <CheckCircle2 className="h-3 w-3" />
-                        </span>
-                      )}
-                    </div>
-                    <h3 className="mt-2.5 text-lg font-extrabold leading-snug text-white">
-                      {lesson.titleEn}
-                    </h3>
-                    <p
-                      className="font-ar mt-0.5 text-sm font-bold text-white/90"
-                      dir="rtl"
+        {/* TAB 2: READ TO SPEAK (A2 -> B2 INTERACTIVE UNITS) */}
+        {isRts ? (
+          <div className="mt-7">
+            {/* Level Switcher + Method Summary */}
+            <div className="flex flex-wrap items-center justify-between gap-4">
+              <div className="flex flex-wrap items-center gap-2">
+                {RTS_LEVELS.map((lvl) => {
+                  const active = rtsLevel === lvl.id;
+                  const count = RTS_UNITS.filter((u) => u.level === lvl.id).length;
+                  return (
+                    <button
+                      key={lvl.id}
+                      type="button"
+                      onClick={() => setRtsLevel(lvl.id)}
+                      className={`cursor-pointer rounded-xl px-4 py-2 text-xs font-extrabold transition ${
+                        active
+                          ? "bg-[#f3ece1] text-[#1d1e24]"
+                          : "bg-[#272932] text-[#a9a49c] hover:text-white"
+                      }`}
                     >
-                      {lesson.titleAr}
-                    </p>
-                  </div>
+                      {lvl.label} ({count})
+                    </button>
+                  );
+                })}
+              </div>
 
-                  <div className="h-20 w-20 shrink-0 transition-transform duration-200 group-hover:scale-105">
-                    <img
-                      src={lesson.illustration}
-                      alt={lesson.titleEn}
-                      className="h-full w-full object-contain"
-                    />
-                  </div>
-                </div>
+              <p className="font-ar text-xs font-semibold text-[#a9a49c]" dir="rtl">
+                Listen ← Shadow ← Read ← فعّل الكلمات (5×) ← Speak
+              </p>
+            </div>
 
-                {/* Warm Cream Paper Body */}
-                <div
-                  className="flex flex-1 flex-col justify-between px-5 py-4"
-                  dir="rtl"
-                >
-                  <p className="font-ar text-[13.5px] leading-relaxed text-[#4b4640]">
-                    {lesson.introAr}
-                  </p>
+            {/* Read to Speak Unit Cards */}
+            <motion.div
+              key={rtsLevel}
+              initial={{ opacity: 0, y: 10 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ duration: 0.22 }}
+              className="mt-6 grid grid-cols-1 gap-6 md:grid-cols-2 lg:grid-cols-3"
+            >
+              {filteredRtsUnits.map((unit) => {
+                const maxUses = unit.vocabulary.length * 5;
+                const doneUses = unit.vocabulary.reduce(
+                  (sum, v) => sum + (rtsWordMarks[`${unit.id}::${v.word}`] || 0),
+                  0
+                );
+                const pct =
+                  maxUses > 0 ? Math.round((doneUses / maxUses) * 100) : 0;
 
-                  <div className="mt-5">
-                    {!lesson.ready ? (
-                      <div className="flex items-center gap-1.5 text-xs font-bold text-[#787067]">
-                        <Lock className="h-3.5 w-3.5" />
-                        <span className="font-ar">قريباً</span>
-                      </div>
-                    ) : !isUnlocked ? (
-                      <div className="flex items-center justify-between gap-2 text-xs font-bold text-[#787067]">
-                        <span className="font-ar inline-flex items-center gap-1.5 leading-snug">
-                          <Lock className="h-3.5 w-3.5 shrink-0" />
-                          <span>
-                            {prevLesson
-                              ? `أكمل «${prevLesson.titleAr}» لفتح هذا الدرس`
-                              : "أكمل الدرس السابق لفتح هذا الدرس"}
-                          </span>
+                return (
+                  <motion.article
+                    key={unit.id}
+                    whileHover={{ y: -4 }}
+                    transition={{ duration: 0.18 }}
+                    onClick={() => onOpenRtsUnit(unit)}
+                    className="group flex cursor-pointer flex-col overflow-hidden rounded-[26px] border border-white/10 bg-[#f3ece1] text-[#1d1e24] transition-colors hover:border-white/25"
+                  >
+                    <div
+                      className="flex items-center justify-between gap-3 px-5 py-5"
+                      style={{ backgroundColor: unit.color }}
+                    >
+                      <div className="min-w-0 text-left">
+                        <span className="inline-block rounded-md bg-black/20 px-2 py-0.5 text-[11px] font-extrabold tracking-widest text-white">
+                          {unit.level} · {unit.number}
                         </span>
-                        <span className="shrink-0 tabular-nums">{totalCount}</span>
+                        <h3 className="mt-2.5 text-lg font-extrabold leading-snug text-white">
+                          {unit.titleEn}
+                        </h3>
+                        <p
+                          className="font-ar mt-0.5 text-sm font-bold text-white/90"
+                          dir="rtl"
+                        >
+                          {unit.titleAr}
+                        </p>
                       </div>
-                    ) : (
-                      <div className="flex items-center gap-3">
+
+                      <div className="h-20 w-20 shrink-0 transition-transform duration-200 group-hover:scale-105">
+                        <img
+                          src={unit.illustration}
+                          alt={unit.titleEn}
+                          className="h-full w-full object-contain"
+                        />
+                      </div>
+                    </div>
+
+                    <div className="flex flex-1 flex-col justify-between px-5 py-4 text-left">
+                      <div>
+                        <p className="text-[11px] font-extrabold uppercase tracking-wider text-[#6b645c]">
+                          {unit.topicEn} · {unit.vocabulary.length} target words
+                        </p>
+                        <p className="mt-1 text-xs font-bold text-[#3c3833]">
+                          {unit.grammarFocus.title}
+                        </p>
+                      </div>
+
+                      <div className="mt-5 flex items-center gap-3">
                         <div className="h-2 flex-1 overflow-hidden rounded-full bg-[#dfd5c7]">
                           <div
                             className="h-full rounded-full transition-all duration-300"
                             style={{
                               width: `${pct}%`,
-                              backgroundColor: lesson.color,
+                              backgroundColor: unit.color,
                             }}
                           />
                         </div>
                         <span className="text-xs font-extrabold text-[#5c554d] tabular-nums">
-                          {doneCount}/{totalCount}
+                          {doneUses}/{maxUses}
                         </span>
                       </div>
-                    )}
+                    </div>
+                  </motion.article>
+                );
+              })}
+            </motion.div>
+          </div>
+        ) : (
+          /* TAB 1: 5500 ESSENTIAL SENTENCES */
+          <motion.div
+            key={activeBook.id}
+            initial={{ opacity: 0, y: 10 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: 0.24 }}
+            className="mt-8 grid grid-cols-1 gap-6 md:grid-cols-2 lg:grid-cols-3"
+          >
+            {filteredLessons.map((lesson) => {
+              const isUnlocked = unlockedSet.has(lesson.id);
+              const isMastered = finishedLessons.has(lesson.id);
+              const prevLesson = prevLessonMap.get(lesson.id);
+
+              const fullCount = Math.max(
+                lesson.sentences.length,
+                lessonCounts[lesson.id]?.count || 0
+              );
+              const prefix = `l${Number(lesson.number)}-`;
+              let doneCount = 0;
+              if (lessonCounts[lesson.id]?.count > lesson.sentences.length) {
+                completedIds.forEach((id) => {
+                  if (id.startsWith(prefix)) doneCount++;
+                });
+              } else {
+                doneCount = lesson.sentences.filter((s) =>
+                  completedIds.has(s.id)
+                ).length;
+              }
+              const totalCount = fullCount;
+              const pct =
+                totalCount > 0 ? Math.round((doneCount / totalCount) * 100) : 0;
+
+              return (
+                <motion.article
+                  key={lesson.id}
+                  whileHover={isUnlocked ? { y: -4 } : undefined}
+                  transition={{ duration: 0.18 }}
+                  onClick={() => isUnlocked && onOpenLesson(lesson)}
+                  aria-disabled={!isUnlocked}
+                  className={`group relative flex flex-col overflow-hidden rounded-[26px] border border-white/10 bg-[#f3ece1] text-[#1d1e24] transition-colors ${
+                    isUnlocked
+                      ? "cursor-pointer hover:border-white/25"
+                      : "cursor-not-allowed opacity-55 grayscale-[35%]"
+                  }`}
+                >
+                  <div
+                    className="flex items-center justify-between gap-3 px-5 py-5"
+                    style={{ backgroundColor: lesson.color }}
+                  >
+                    <div className="min-w-0 text-left">
+                      <div className="flex items-center gap-2">
+                        <span className="inline-block rounded-md bg-black/20 px-2 py-0.5 text-[11px] font-extrabold tracking-widest text-white">
+                          {lesson.number}
+                        </span>
+                        {isMastered && (
+                          <span className="inline-flex items-center gap-1 rounded-md bg-emerald-500 px-2 py-0.5 text-[11px] font-extrabold text-white">
+                            <CheckCircle2 className="h-3 w-3" />
+                          </span>
+                        )}
+                      </div>
+                      <h3 className="mt-2.5 text-lg font-extrabold leading-snug text-white">
+                        {lesson.titleEn}
+                      </h3>
+                      <p
+                        className="font-ar mt-0.5 text-sm font-bold text-white/90"
+                        dir="rtl"
+                      >
+                        {lesson.titleAr}
+                      </p>
+                    </div>
+
+                    <div className="h-20 w-20 shrink-0 transition-transform duration-200 group-hover:scale-105">
+                      <img
+                        src={lesson.illustration}
+                        alt={lesson.titleEn}
+                        className="h-full w-full object-contain"
+                      />
+                    </div>
                   </div>
-                </div>
-              </motion.article>
-            );
-          })}
-        </motion.div>
+
+                  <div
+                    className="flex flex-1 flex-col justify-between px-5 py-4"
+                    dir="rtl"
+                  >
+                    <p className="font-ar text-[13.5px] leading-relaxed text-[#4b4640]">
+                      {lesson.introAr}
+                    </p>
+
+                    <div className="mt-5">
+                      {!lesson.ready ? (
+                        <div className="flex items-center gap-1.5 text-xs font-bold text-[#787067]">
+                          <Lock className="h-3.5 w-3.5" />
+                          <span className="font-ar">قريباً</span>
+                        </div>
+                      ) : !isUnlocked ? (
+                        <div className="flex items-center justify-between gap-2 text-xs font-bold text-[#787067]">
+                          <span className="font-ar inline-flex items-center gap-1.5 leading-snug">
+                            <Lock className="h-3.5 w-3.5 shrink-0" />
+                            <span>
+                              {prevLesson
+                                ? `أكمل «${prevLesson.titleAr}» لفتح هذا الدرس`
+                                : "أكمل الدرس السابق لفتح هذا الدرس"}
+                            </span>
+                          </span>
+                          <span className="shrink-0 tabular-nums">{totalCount}</span>
+                        </div>
+                      ) : (
+                        <div className="flex items-center gap-3">
+                          <div className="h-2 flex-1 overflow-hidden rounded-full bg-[#dfd5c7]">
+                            <div
+                              className="h-full rounded-full transition-all duration-300"
+                              style={{
+                                width: `${pct}%`,
+                                backgroundColor: lesson.color,
+                              }}
+                            />
+                          </div>
+                          <span className="text-xs font-extrabold text-[#5c554d] tabular-nums">
+                            {doneCount}/{totalCount}
+                          </span>
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                </motion.article>
+              );
+            })}
+          </motion.div>
+        )}
       </div>
     </div>
   );
