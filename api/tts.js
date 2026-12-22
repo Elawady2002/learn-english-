@@ -1,0 +1,93 @@
+import fs from "node:fs";
+import path from "node:path";
+import { MsEdgeTTS, OUTPUT_FORMAT } from "msedge-tts";
+
+const ALLOWED_LEVELS = new Set(["A2", "B1", "B1+", "B2", "B2+", "C1", "C2"]);
+const levelCache = new Map();
+
+function loadLevelUnits(level) {
+  if (!ALLOWED_LEVELS.has(level)) return null;
+  if (levelCache.has(level)) return levelCache.get(level);
+
+  const candidates = [
+    path.join(process.cwd(), "public", "data", "rts", `${level}.json`),
+    path.join(process.cwd(), "dist", "data", "rts", `${level}.json`),
+  ];
+
+  for (const filePath of candidates) {
+    if (fs.existsSync(filePath)) {
+      try {
+        const parsed = JSON.parse(fs.readFileSync(filePath, "utf8"));
+        if (Array.isArray(parsed)) {
+          levelCache.set(level, parsed);
+          return parsed;
+        }
+      } catch {
+        return null;
+      }
+    }
+  }
+  return null;
+}
+
+async function synthesizeMp3(text) {
+  const tts = new MsEdgeTTS();
+  await tts.setMetadata(
+    "en-US-ChristopherNeural",
+    OUTPUT_FORMAT.AUDIO_24KHZ_48KBITRATE_MONO_MP3
+  );
+  const { audioStream } = tts.toStream(text);
+  const chunks = [];
+  await new Promise((resolve, reject) => {
+    audioStream.on("data", (chunk) => chunks.push(chunk));
+    audioStream.on("end", resolve);
+    audioStream.on("error", reject);
+  });
+  return Buffer.concat(chunks);
+}
+
+export default async function handler(req, res) {
+  try {
+    const urlObj = new URL(req.url, "http://localhost");
+    const level = urlObj.searchParams.get("level");
+    const id = urlObj.searchParams.get("id");
+    const rawText = urlObj.searchParams.get("text");
+
+    let textToSpeak = "";
+
+    if (level && id) {
+      const units = loadLevelUnits(level);
+      const unit = units?.find((u) => u.id === id);
+      if (!unit || !Array.isArray(unit.paragraphs)) {
+        res.statusCode = 404;
+        res.setHeader("Content-Type", "application/json");
+        res.end(JSON.stringify({ error: "Unit not found" }));
+        return;
+      }
+      textToSpeak = unit.paragraphs.join(" ").trim();
+    } else if (rawText) {
+      textToSpeak = rawText.trim().slice(0, 600);
+    }
+
+    if (!textToSpeak) {
+      res.statusCode = 400;
+      res.setHeader("Content-Type", "application/json");
+      res.end(JSON.stringify({ error: "Missing level+id or text" }));
+      return;
+    }
+
+    const mp3 = await synthesizeMp3(textToSpeak);
+    res.statusCode = 200;
+    res.setHeader("Content-Type", "audio/mpeg");
+    res.setHeader("Content-Length", String(mp3.length));
+    res.setHeader(
+      "Cache-Control",
+      "public, max-age=31536000, s-maxage=31536000, immutable"
+    );
+    res.end(mp3);
+  } catch (err) {
+    res.statusCode = 500;
+    res.setHeader("Content-Type", "application/json");
+    res.end(JSON.stringify({ error: err?.message || "TTS generation failed" }));
+  }
+}

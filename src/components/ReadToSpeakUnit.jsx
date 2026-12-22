@@ -45,6 +45,24 @@ function escapeRegExp(s) {
   return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
+function normalizeMatchText(s) {
+  return (s || "")
+    .toLowerCase()
+    .replace(/[^a-z0-9\s]/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+let timingsCachePromise = null;
+function getRtsTimings() {
+  if (!timingsCachePromise) {
+    timingsCachePromise = fetch("/audio/rts/timings.json")
+      .then((r) => (r.ok ? r.json() : {}))
+      .catch(() => ({}));
+  }
+  return timingsCachePromise;
+}
+
 function matchesTargetWord(transcript, targetWord) {
   const hay = (transcript || "").toLowerCase();
   const needle = targetWord.toLowerCase().trim();
@@ -76,6 +94,7 @@ export function ReadToSpeakUnit({
   const [sentTimings, setSentTimings] = useState([]);
   const [audioTime, setAudioTime] = useState(0);
   const [audioDuration, setAudioDuration] = useState(0);
+  const [audioLoading, setAudioLoading] = useState(false);
 
   // Vocabulary filters & inline tooltip + highlight-to-translate popover
   const [posFilter, setPosFilter] = useState("all");
@@ -92,6 +111,7 @@ export function ReadToSpeakUnit({
   const [micError, setMicError] = useState("");
 
   const audioRef = useRef(null);
+  const sentAudioRef = useRef(null);
   const singleStopAtRef = useRef(null);
   const repeatTargetRef = useRef(repeatTarget);
   const currentRepRef = useRef(currentRep);
@@ -112,77 +132,107 @@ export function ReadToSpeakUnit({
     sentTimingsRef.current = sentTimings;
   }, [sentTimings]);
 
-  // Load studio neural MP3 + exact sentence timestamps
+  // Load studio neural MP3 (static for first 30 units, cached /api/tts for all 700 units)
   useEffect(() => {
     let alive = true;
-    fetch("/audio/rts/timings.json")
-      .then((r) => (r.ok ? r.json() : null))
-      .then((data) => {
-        if (!alive || !data || !data[unit.id]) return;
-        setSentTimings(data[unit.id].sentences || []);
-      })
-      .catch(() => {});
+    let el = null;
 
-    const el = new Audio(`/audio/rts/${unit.id}.mp3`);
-    el.preload = "auto";
-    audioRef.current = el;
-
-    const onLoaded = () => {
+    const setupAudio = async () => {
+      const timingsData = await getRtsTimings();
       if (!alive) return;
-      setAudioDuration(el.duration || 0);
-    };
 
-    const onTimeUpdate = () => {
-      if (!alive) return;
-      const t = el.currentTime;
-      setAudioTime(t);
+      const hasStatic = Boolean(timingsData && timingsData[unit.id]);
+      setSentTimings(hasStatic ? timingsData[unit.id].sentences || [] : []);
 
-      // If playing a single clicked sentence, stop cleanly at its end
-      if (singleStopAtRef.current !== null && t >= singleStopAtRef.current) {
+      const src = hasStatic
+        ? `/audio/rts/${unit.id}.mp3`
+        : `/api/tts?level=${encodeURIComponent(unit.level)}&id=${encodeURIComponent(
+            unit.id
+          )}`;
+
+      el = new Audio(src);
+      el.preload = hasStatic ? "auto" : "none";
+      audioRef.current = el;
+
+      const onLoaded = () => {
+        if (!alive) return;
+        setAudioDuration(el.duration || 0);
+        setAudioLoading(false);
+      };
+
+      const onWaiting = () => {
+        if (alive) setAudioLoading(true);
+      };
+
+      const onCanPlay = () => {
+        if (alive) setAudioLoading(false);
+      };
+
+      const onTimeUpdate = () => {
+        if (!alive) return;
+        const t = el.currentTime;
+        setAudioTime(t);
+
+        // If playing a single clicked sentence, stop cleanly at its end
+        if (singleStopAtRef.current !== null && t >= singleStopAtRef.current) {
+          singleStopAtRef.current = null;
+          el.pause();
+          setIsPlaying(false);
+          setActiveSentIdx(-1);
+          return;
+        }
+
+        const timings = sentTimingsRef.current;
+        if (timings.length > 0) {
+          const found = timings.findIndex((st) => t >= st.start && t < st.end);
+          if (found !== -1) setActiveSentIdx(found);
+        }
+      };
+
+      const onEnded = () => {
+        if (!alive) return;
         singleStopAtRef.current = null;
-        el.pause();
-        setIsPlaying(false);
-        setActiveSentIdx(-1);
-        return;
-      }
+        if (currentRepRef.current < repeatTargetRef.current) {
+          const nextRep = currentRepRef.current + 1;
+          setCurrentRep(nextRep);
+          currentRepRef.current = nextRep;
+          setTimeout(() => {
+            if (!alive || !audioRef.current) return;
+            audioRef.current.currentTime = 0;
+            audioRef.current.play().catch(() => {});
+          }, 450);
+        } else {
+          setIsPlaying(false);
+          setActiveSentIdx(-1);
+          soundEngine.playSuccess();
+        }
+      };
 
-      const timings = sentTimingsRef.current;
-      if (timings.length > 0) {
-        const found = timings.findIndex((st) => t >= st.start && t < st.end);
-        if (found !== -1) setActiveSentIdx(found);
-      }
+      el.addEventListener("loadedmetadata", onLoaded);
+      el.addEventListener("waiting", onWaiting);
+      el.addEventListener("canplay", onCanPlay);
+      el.addEventListener("timeupdate", onTimeUpdate);
+      el.addEventListener("ended", onEnded);
     };
 
-    const onEnded = () => {
-      if (!alive) return;
-      singleStopAtRef.current = null;
-      if (currentRepRef.current < repeatTargetRef.current) {
-        const nextRep = currentRepRef.current + 1;
-        setCurrentRep(nextRep);
-        currentRepRef.current = nextRep;
-        setTimeout(() => {
-          if (!alive || !audioRef.current) return;
-          audioRef.current.currentTime = 0;
-          audioRef.current.play().catch(() => {});
-        }, 450);
-      } else {
-        setIsPlaying(false);
-        setActiveSentIdx(-1);
-        soundEngine.playSuccess();
-      }
-    };
-
-    el.addEventListener("loadedmetadata", onLoaded);
-    el.addEventListener("timeupdate", onTimeUpdate);
-    el.addEventListener("ended", onEnded);
+    setupAudio();
 
     return () => {
       alive = false;
-      el.pause();
-      el.removeEventListener("loadedmetadata", onLoaded);
-      el.removeEventListener("timeupdate", onTimeUpdate);
-      el.removeEventListener("ended", onEnded);
+      if (el) {
+        el.pause();
+        el.src = "";
+      }
+      if (sentAudioRef.current) {
+        sentAudioRef.current.pause();
+        sentAudioRef.current = null;
+      }
       audioRef.current = null;
+      setIsPlaying(false);
+      setAudioLoading(false);
+      setAudioTime(0);
+      setAudioDuration(0);
+      setActiveSentIdx(-1);
       stopMic();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -193,7 +243,12 @@ export function ReadToSpeakUnit({
     if (audioRef.current) {
       audioRef.current.pause();
     }
+    if (sentAudioRef.current) {
+      sentAudioRef.current.pause();
+      sentAudioRef.current = null;
+    }
     setIsPlaying(false);
+    setAudioLoading(false);
     setActiveSentIdx(-1);
   };
 
@@ -210,32 +265,65 @@ export function ReadToSpeakUnit({
   const playFullAudio = (restart = false, overrideSpeed = speed) => {
     const el = audioRef.current;
     if (!el) return;
+    if (sentAudioRef.current) {
+      sentAudioRef.current.pause();
+      sentAudioRef.current = null;
+    }
     singleStopAtRef.current = null;
     el.playbackRate = overrideSpeed;
-    if (restart || el.ended || el.currentTime >= (el.duration || 0) - 0.1) {
+    if (restart || el.ended || (el.duration && el.currentTime >= el.duration - 0.1)) {
       el.currentTime = 0;
       setCurrentRep(1);
       currentRepRef.current = 1;
     }
+    if (el.readyState < 3) setAudioLoading(true);
     el.play()
-      .then(() => setIsPlaying(true))
-      .catch(() => {});
+      .then(() => {
+        setAudioLoading(false);
+        setIsPlaying(true);
+      })
+      .catch(() => setAudioLoading(false));
   };
 
   const playSingleSentence = (sentIdx) => {
     const el = audioRef.current;
     const timing = sentTimings[sentIdx];
-    if (!el || !timing) {
-      soundEngine.speakFallback(sentences[sentIdx]?.text || "", { rate: speed });
+    if (el && timing) {
+      if (sentAudioRef.current) {
+        sentAudioRef.current.pause();
+        sentAudioRef.current = null;
+      }
+      singleStopAtRef.current = timing.end;
+      el.playbackRate = speed;
+      el.currentTime = Math.max(0, timing.start);
+      setActiveSentIdx(sentIdx);
+      el.play()
+        .then(() => setIsPlaying(true))
+        .catch(() => {});
       return;
     }
-    singleStopAtRef.current = timing.end;
-    el.playbackRate = speed;
-    el.currentTime = Math.max(0, timing.start);
+
+    // Play individual sentence via studio neural /api/tts
+    const text = sentences[sentIdx]?.text || "";
+    if (!text) return;
+    stopAudio();
+    const sEl = new Audio(`/api/tts?text=${encodeURIComponent(text)}`);
+    sEl.playbackRate = speed;
+    sentAudioRef.current = sEl;
     setActiveSentIdx(sentIdx);
-    el.play()
+    sEl.onended = () => {
+      setIsPlaying(false);
+      setActiveSentIdx(-1);
+    };
+    sEl.onerror = () => {
+      setIsPlaying(false);
+      setActiveSentIdx(-1);
+      soundEngine.speakFallback(text, { rate: speed });
+    };
+    sEl
+      .play()
       .then(() => setIsPlaying(true))
-      .catch(() => {});
+      .catch(() => soundEngine.speakFallback(text, { rate: speed }));
   };
 
   const formatTime = (secs) => {
@@ -297,7 +385,7 @@ export function ReadToSpeakUnit({
     );
     const y = Math.max(8, rect.top - boxRect.top - 10);
 
-    // Check local vocabulary dictionary first for 0ms instant match
+    // 1. Check local vocabulary dictionary first for 0ms instant match
     const lower = text.toLowerCase().replace(/^[^a-z]+|[^a-z]+$/gi, "");
     const localVocab = vocabByLower.get(lower);
     if (localVocab) {
@@ -305,6 +393,7 @@ export function ReadToSpeakUnit({
         text,
         ar: localVocab.meaningAr,
         enDef: localVocab.meaningEn,
+        contextual: true,
         loading: false,
         x,
         y,
@@ -312,7 +401,40 @@ export function ReadToSpeakUnit({
       return;
     }
 
-    // Check in-memory cache
+    // 2. Check authored natural contextual Arabic sentence translations (0ms, non-literal!)
+    if (Array.isArray(unit.sentencesAr) && unit.sentencesAr.length > 0) {
+      const normSel = normalizeMatchText(text);
+      if (normSel.length >= 12) {
+        const matchedAr = [];
+        for (const s of sentences) {
+          const arLine = unit.sentencesAr[s.id];
+          if (!arLine) continue;
+          const normSent = normalizeMatchText(s.text);
+          if (!normSent) continue;
+          // Exact match, selection spans multiple sentences, or selection covers >= 60% of a sentence
+          if (
+            normSel === normSent ||
+            normSel.includes(normSent) ||
+            (normSent.includes(normSel) && normSel.length / normSent.length >= 0.6)
+          ) {
+            matchedAr.push(arLine);
+          }
+        }
+        if (matchedAr.length > 0) {
+          setSelPopup({
+            text,
+            ar: matchedAr.join(" "),
+            contextual: true,
+            loading: false,
+            x,
+            y,
+          });
+          return;
+        }
+      }
+    }
+
+    // 3. Check in-memory cache
     const cached = translateCacheRef.current.get(text);
     if (cached) {
       setSelPopup({ text, ar: cached, loading: false, x, y });
@@ -610,7 +732,9 @@ export function ReadToSpeakUnit({
                     Audio Note
                   </span>
                   <span className="text-[11px] font-bold text-white/55 tabular-nums">
-                    {formatTime(audioTime)} / {formatTime(audioDuration)}
+                    {audioLoading
+                      ? "جاري تحضير الصوت..."
+                      : `${formatTime(audioTime)} / ${formatTime(audioDuration)}`}
                   </span>
                   {isPlaying && (
                     <span
@@ -805,12 +929,19 @@ export function ReadToSpeakUnit({
                         جاري الترجمة...
                       </p>
                     ) : (
-                      <p
-                        className="font-ar text-sm font-extrabold leading-relaxed"
-                        style={{ color: theme.translationBg }}
-                      >
-                        {selPopup.ar}
-                      </p>
+                      <>
+                        {selPopup.contextual && (
+                          <span className="font-ar mb-1 inline-block rounded bg-white/10 px-1.5 py-0.5 text-[10px] font-bold text-white/70">
+                            ترجمة سياقية طبيعية
+                          </span>
+                        )}
+                        <p
+                          className="font-ar text-sm font-extrabold leading-relaxed"
+                          style={{ color: theme.translationBg }}
+                        >
+                          {selPopup.ar}
+                        </p>
+                      </>
                     )}
                     {selPopup.enDef && (
                       <p className="mt-1 text-left text-[11px] font-semibold text-white/65" dir="ltr">

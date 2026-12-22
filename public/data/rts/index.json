@@ -1,0 +1,50 @@
+{
+  "totalUnits": 700,
+  "totalVocab": 5638,
+  "totalUses": 28190,
+  "totalSentences": 4229,
+  "levels": {
+    "A2": {
+      "count": 100,
+      "vocab": 830,
+      "uses": 4150,
+      "sentences": 619
+    },
+    "B1": {
+      "count": 100,
+      "vocab": 804,
+      "uses": 4020,
+      "sentences": 607
+    },
+    "B1+": {
+      "count": 100,
+      "vocab": 802,
+      "uses": 4010,
+      "sentences": 604
+    },
+    "B2": {
+      "count": 100,
+      "vocab": 802,
+      "uses": 4010,
+      "sentences": 602
+    },
+    "B2+": {
+      "count": 100,
+      "vocab": 800,
+      "uses": 4000,
+      "sentences": 601
+    },
+    "C1": {
+      "count": 100,
+      "vocab": 800,
+      "uses": 4000,
+      "sentences": 599
+    },
+    "C2": {
+      "count": 100,
+      "vocab": 800,
+      "uses": 4000,
+      "sentences": 597
+    }
+  }
+}
