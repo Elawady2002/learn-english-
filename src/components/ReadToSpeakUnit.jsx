@@ -70,10 +70,127 @@ function buildWeightedTimings(sentences, totalDuration) {
   });
 }
 
+const WORD_TOKEN_RX = /([A-Za-z0-9]+(?:[-'’][A-Za-z0-9]+)*)/g;
+
+function normalizeWordKey(w) {
+  return (w || "").toLowerCase().replace(/[^a-z0-9]/g, "");
+}
+
+function alignWordTimings(flatWords, edgeWords) {
+  if (!flatWords.length || !Array.isArray(edgeWords) || !edgeWords.length) {
+    return [];
+  }
+  const aligned = new Array(flatWords.length).fill(null);
+  let cursor = 0;
+
+  for (let i = 0; i < flatWords.length; i++) {
+    const key = normalizeWordKey(flatWords[i].text);
+    if (!key) continue;
+
+    // Search forward in a small window for exact or prefix match
+    let matchedIdx = -1;
+    const limit = Math.min(edgeWords.length, cursor + 8);
+    for (let j = cursor; j < limit; j++) {
+      const ek = normalizeWordKey(edgeWords[j][2]);
+      if (ek === key) {
+        matchedIdx = j;
+        break;
+      }
+    }
+    if (matchedIdx === -1) {
+      for (let j = cursor; j < Math.min(edgeWords.length, cursor + 5); j++) {
+        const ek = normalizeWordKey(edgeWords[j][2]);
+        if (ek && (ek.startsWith(key) || key.startsWith(ek))) {
+          matchedIdx = j;
+          break;
+        }
+      }
+    }
+
+    if (matchedIdx !== -1) {
+      aligned[i] = { start: edgeWords[matchedIdx][0], end: edgeWords[matchedIdx][1] };
+      cursor = matchedIdx + 1;
+    }
+  }
+
+  // Fill any unaligned gaps smoothly by interpolating between neighboring matched words
+  for (let i = 0; i < aligned.length; i++) {
+    if (aligned[i]) continue;
+    let prev = i - 1;
+    while (prev >= 0 && !aligned[prev]) prev--;
+    let next = i + 1;
+    while (next < aligned.length && !aligned[next]) next++;
+    if (prev >= 0 && next < aligned.length) {
+      const spanStart = aligned[prev].end;
+      const spanEnd = aligned[next].start;
+      const count = next - prev;
+      const step = (spanEnd - spanStart) / count;
+      aligned[i] = {
+        start: Number((spanStart + step * (i - prev - 1)).toFixed(3)),
+        end: Number((spanStart + step * (i - prev)).toFixed(3)),
+      };
+    } else if (prev >= 0) {
+      aligned[i] = { start: aligned[prev].end, end: aligned[prev].end + 0.25 };
+    } else if (next < aligned.length) {
+      aligned[i] = {
+        start: Math.max(0, aligned[next].start - 0.25),
+        end: aligned[next].start,
+      };
+    }
+  }
+
+  return aligned;
+}
+
+function buildWeightedWordTimings(flatWords, totalDuration) {
+  if (!flatWords.length || !totalDuration || !isFinite(totalDuration)) return [];
+  const weights = flatWords.map((w) => Math.max(2, w.text.length + 1.5));
+  const sum = weights.reduce((a, b) => a + b, 0);
+  let cursor = 0;
+  return flatWords.map((_, i) => {
+    const dur = (weights[i] / sum) * totalDuration;
+    const start = Number(cursor.toFixed(3));
+    cursor += dur;
+    return { start, end: Number(cursor.toFixed(3)) };
+  });
+}
+
+function findActiveWordIndex(alignedWords, t) {
+  if (!alignedWords.length) return -1;
+  let lo = 0;
+  let hi = alignedWords.length - 1;
+  let best = -1;
+
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1;
+    const w = alignedWords[mid];
+    if (!w) {
+      lo = mid + 1;
+      continue;
+    }
+    if (t >= w.start) {
+      best = mid;
+      lo = mid + 1;
+    } else {
+      hi = mid - 1;
+    }
+  }
+
+  if (best === -1) return -1;
+  const bw = alignedWords[best];
+  const nextStart =
+    best < alignedWords.length - 1 && alignedWords[best + 1]
+      ? alignedWords[best + 1].start
+      : bw.end + 0.45;
+  // Keep word lit through tiny micro-pauses (<0.45s) between consecutive words
+  if (t <= Math.min(bw.end + 0.45, nextStart)) return best;
+  return -1;
+}
+
 let timingsCachePromise = null;
 function getRtsTimings() {
   if (!timingsCachePromise) {
-    timingsCachePromise = fetch("/audio/rts/timings.json?v=2")
+    timingsCachePromise = fetch("/audio/rts/timings.json?v=3")
       .then((r) => (r.ok ? r.json() : {}))
       .catch(() => ({}));
   }
@@ -105,10 +222,12 @@ export function ReadToSpeakUnit({
   const sentences = useMemo(() => splitSentences(unit.paragraphs), [unit.paragraphs]);
   const [isPlaying, setIsPlaying] = useState(false);
   const [activeSentIdx, setActiveSentIdx] = useState(-1);
+  const [activeWordIdx, setActiveWordIdx] = useState(-1);
   const [speed, setSpeed] = useState(1);
   const [repeatTarget, setRepeatTarget] = useState(3);
   const [currentRep, setCurrentRep] = useState(1);
   const [sentTimings, setSentTimings] = useState([]);
+  const [rawWordTimings, setRawWordTimings] = useState([]);
   const [audioTime, setAudioTime] = useState(0);
   const [audioDuration, setAudioDuration] = useState(0);
   const [audioLoading, setAudioLoading] = useState(false);
@@ -133,6 +252,8 @@ export function ReadToSpeakUnit({
   const repeatTargetRef = useRef(repeatTarget);
   const currentRepRef = useRef(currentRep);
   const sentTimingsRef = useRef([]);
+  const alignedWordsRef = useRef([]);
+  const activeWordIdxRef = useRef(-1);
   const recRef = useRef(null);
   const vocabSectionRef = useRef(null);
   const speakSectionRef = useRef(null);
@@ -161,9 +282,11 @@ export function ReadToSpeakUnit({
       const hasStatic = Boolean(timingsData && timingsData[unit.id]);
       if (hasStatic) {
         setSentTimings(timingsData[unit.id].sentences || []);
+        setRawWordTimings(timingsData[unit.id].words || []);
       } else {
         setSentTimings([]);
-        // Fetch exact millisecond SentenceBoundary timings for /api/tts units
+        setRawWordTimings([]);
+        // Fetch exact millisecond SentenceBoundary + WordBoundary timings for /api/tts units
         fetch(
           `/api/tts?level=${encodeURIComponent(unit.level)}&id=${encodeURIComponent(
             unit.id
@@ -171,12 +294,15 @@ export function ReadToSpeakUnit({
         )
           .then((r) => (r.ok ? r.json() : null))
           .then((meta) => {
+            if (!alive || !meta) return;
             if (
-              alive &&
-              Array.isArray(meta?.sentences) &&
+              Array.isArray(meta.sentences) &&
               meta.sentences.length === sentences.length
             ) {
               setSentTimings(meta.sentences);
+            }
+            if (Array.isArray(meta.words) && meta.words.length > 0) {
+              setRawWordTimings(meta.words);
             }
           })
           .catch(() => {});
@@ -222,6 +348,8 @@ export function ReadToSpeakUnit({
           el.pause();
           setIsPlaying(false);
           setActiveSentIdx(-1);
+          setActiveWordIdx(-1);
+          activeWordIdxRef.current = -1;
           return;
         }
 
@@ -256,6 +384,8 @@ export function ReadToSpeakUnit({
         } else {
           setIsPlaying(false);
           setActiveSentIdx(-1);
+          setActiveWordIdx(-1);
+          activeWordIdxRef.current = -1;
           soundEngine.playSuccess();
         }
       };
@@ -285,10 +415,34 @@ export function ReadToSpeakUnit({
       setAudioTime(0);
       setAudioDuration(0);
       setActiveSentIdx(-1);
+      setActiveWordIdx(-1);
+      activeWordIdxRef.current = -1;
       stopMic();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [unit.id]);
+
+  // Smooth 60fps word-by-word karaoke tracking using requestAnimationFrame
+  useEffect(() => {
+    if (!isPlaying) return;
+    let rafId = 0;
+
+    const tick = () => {
+      const el = audioRef.current;
+      if (el && !el.paused) {
+        const t = el.currentTime;
+        const wIdx = findActiveWordIndex(alignedWordsRef.current, t);
+        if (wIdx !== activeWordIdxRef.current) {
+          activeWordIdxRef.current = wIdx;
+          setActiveWordIdx(wIdx);
+        }
+      }
+      rafId = requestAnimationFrame(tick);
+    };
+
+    rafId = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(rafId);
+  }, [isPlaying]);
 
   const stopAudio = () => {
     singleStopAtRef.current = null;
@@ -302,6 +456,8 @@ export function ReadToSpeakUnit({
     setIsPlaying(false);
     setAudioLoading(false);
     setActiveSentIdx(-1);
+    setActiveWordIdx(-1);
+    activeWordIdxRef.current = -1;
   };
 
   const stopMic = () => {
@@ -418,6 +574,74 @@ export function ReadToSpeakUnit({
     return m;
   }, [unit.vocabulary]);
 
+  // Pre-tokenize every sentence into word-level tokens + vocab metadata for 60fps karaoke tracking
+  const { sentenceTokens, flatWords } = useMemo(() => {
+    const bySent = {};
+    const allWords = [];
+
+    sentences.forEach((s) => {
+      // Find target vocabulary character ranges inside this sentence
+      const vocabRanges = [];
+      if (vocabRegex) {
+        const rx = new RegExp(vocabRegex.source, "gi");
+        let vm;
+        while ((vm = rx.exec(s.text)) !== null) {
+          vocabRanges.push({
+            start: vm.index,
+            end: vm.index + vm[0].length,
+            vObj: vocabByLower.get(vm[1].toLowerCase()) || null,
+          });
+        }
+      }
+
+      const tokens = [];
+      const wrx = new RegExp(WORD_TOKEN_RX.source, "g");
+      let last = 0;
+      let wm;
+      while ((wm = wrx.exec(s.text)) !== null) {
+        if (wm.index > last) {
+          tokens.push({ type: "sep", text: s.text.slice(last, wm.index) });
+        }
+        const wordText = wm[0];
+        const wStart = wm.index;
+        const wEnd = wStart + wordText.length;
+        const rangeMatch = vocabRanges.find(
+          (r) => wStart >= r.start && wEnd <= r.end
+        );
+        const wordId = allWords.length;
+        allWords.push({ wordId, sentId: s.id, text: wordText });
+        tokens.push({
+          type: "word",
+          wordId,
+          text: wordText,
+          vocabObj: rangeMatch?.vObj || null,
+        });
+        last = wEnd;
+      }
+      if (last < s.text.length) {
+        tokens.push({ type: "sep", text: s.text.slice(last) });
+      }
+      bySent[s.id] = tokens;
+    });
+
+    return { sentenceTokens: bySent, flatWords: allWords };
+  }, [sentences, vocabRegex, vocabByLower]);
+
+  // Align exact Edge TTS word timings (or weighted fallback while loading)
+  const alignedWords = useMemo(() => {
+    if (rawWordTimings.length > 0) {
+      return alignWordTimings(flatWords, rawWordTimings);
+    }
+    if (audioDuration > 0) {
+      return buildWeightedWordTimings(flatWords, audioDuration);
+    }
+    return [];
+  }, [flatWords, rawWordTimings, audioDuration]);
+
+  useEffect(() => {
+    alignedWordsRef.current = alignedWords;
+  }, [alignedWords]);
+
   const handlePassageSelection = async () => {
     const sel = window.getSelection();
     if (!sel || sel.isCollapsed) return;
@@ -527,41 +751,58 @@ export function ReadToSpeakUnit({
     }
   };
 
-  const renderHighlightedText = (text) => {
-    if (!vocabRegex) return text;
-    const parts = [];
-    let last = 0;
-    let match;
-    const rx = new RegExp(vocabRegex.source, "gi");
-    while ((match = rx.exec(text)) !== null) {
-      if (match.index > last) {
-        parts.push(text.slice(last, match.index));
+  const renderSentenceWords = (sentId) => {
+    const tokens = sentenceTokens[sentId] || [];
+    return tokens.map((tok, i) => {
+      if (tok.type === "sep") {
+        return <React.Fragment key={`sep-${sentId}-${i}`}>{tok.text}</React.Fragment>;
       }
-      const fullMatch = match[0];
-      const base = match[1].toLowerCase();
-      const vObj = vocabByLower.get(base);
-      parts.push(
+
+      const isActiveWord = tok.wordId === activeWordIdx;
+      const vObj = tok.vocabObj;
+
+      if (vObj) {
+        return (
+          <span
+            key={`w-${tok.wordId}`}
+            onClick={(e) => {
+              e.stopPropagation();
+              setSelectedWordInfo(vObj);
+            }}
+            className={`cursor-pointer rounded-md px-1 font-extrabold underline decoration-2 underline-offset-4 transition-colors duration-75 ${
+              isActiveWord
+                ? "bg-[#fde047] text-[#1d1e24] ring-2 ring-[#f59e0b]/45"
+                : "hover:opacity-80"
+            }`}
+            style={
+              isActiveWord
+                ? { textDecorationColor: "#1d1e24" }
+                : {
+                    backgroundColor: `${unit.color}22`,
+                    color: unit.color,
+                    textDecorationColor: unit.color,
+                  }
+            }
+            title={vObj.meaningEn}
+          >
+            {tok.text}
+          </span>
+        );
+      }
+
+      return (
         <span
-          key={`${match.index}-${fullMatch}`}
-          onClick={(e) => {
-            e.stopPropagation();
-            if (vObj) setSelectedWordInfo(vObj);
-          }}
-          className="cursor-pointer rounded px-1 font-extrabold underline decoration-2 underline-offset-4 transition hover:opacity-80"
-          style={{
-            backgroundColor: `${unit.color}22`,
-            color: unit.color,
-            textDecorationColor: unit.color,
-          }}
-          title={vObj ? vObj.meaningEn : undefined}
+          key={`w-${tok.wordId}`}
+          className={
+            isActiveWord
+              ? "rounded-md bg-[#fde047] px-[3px] -mx-[3px] font-semibold text-[#1d1e24] transition-colors duration-75"
+              : "transition-colors duration-75"
+          }
         >
-          {fullMatch}
+          {tok.text}
         </span>
       );
-      last = match.index + fullMatch.length;
-    }
-    if (last < text.length) parts.push(text.slice(last));
-    return parts;
+    });
   };
 
   // Word Tracking Grid stats
@@ -1013,7 +1254,7 @@ export function ReadToSpeakUnit({
                   {sentences
                     .filter((s) => s.pIdx === pIdx)
                     .map((s) => {
-                      const isActiveSent = s.id === activeSentIdx;
+                      const isActiveSent = s.id === activeSentIdx && activeWordIdx === -1;
                       return (
                         <span
                           key={s.id}
@@ -1025,12 +1266,12 @@ export function ReadToSpeakUnit({
                           }}
                           className={`cursor-pointer rounded-md px-0.5 transition-colors ${
                             isActiveSent
-                              ? "bg-yellow-300/70"
-                              : "hover:bg-black/5"
+                              ? "bg-yellow-300/60"
+                              : "hover:bg-black/[0.04]"
                           }`}
                           title="Click to hear this sentence, or highlight to translate"
                         >
-                          {renderHighlightedText(s.text)}{" "}
+                          {renderSentenceWords(s.id)}{" "}
                         </span>
                       );
                     })}

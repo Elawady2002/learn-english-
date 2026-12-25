@@ -37,12 +37,13 @@ async function synthesizeWithMeta(text, wantMeta = false) {
       "en-US-ChristopherNeural",
       OUTPUT_FORMAT.AUDIO_24KHZ_48KBITRATE_MONO_MP3,
       wantMeta
-        ? { sentenceBoundaryEnabled: true, wordBoundaryEnabled: false }
+        ? { sentenceBoundaryEnabled: true, wordBoundaryEnabled: true }
         : undefined
     );
     const { audioStream, metadataStream } = tts.toStream(text);
     const chunks = [];
     const sentences = [];
+    const words = [];
 
     if (wantMeta && metadataStream) {
       metadataStream.on("data", (d) => {
@@ -55,6 +56,12 @@ async function synthesizeWithMeta(text, wantMeta = false) {
                 start: Number((m.Data.Offset / 1e7).toFixed(3)),
                 end: Number(((m.Data.Offset + m.Data.Duration) / 1e7).toFixed(3)),
               });
+            } else if (m.Type === "WordBoundary" && m.Data) {
+              words.push([
+                Number((m.Data.Offset / 1e7).toFixed(3)),
+                Number(((m.Data.Offset + m.Data.Duration) / 1e7).toFixed(3)),
+                m.Data.text?.Text || "",
+              ]);
             }
           }
         } catch {}
@@ -72,6 +79,7 @@ async function synthesizeWithMeta(text, wantMeta = false) {
     return {
       mp3: wantMeta ? null : Buffer.concat(chunks),
       sentences,
+      words,
     };
   } finally {
     try {
@@ -120,7 +128,7 @@ export default async function handler(req, res) {
         "Cache-Control",
         "public, max-age=31536000, s-maxage=31536000, immutable"
       );
-      res.end(JSON.stringify({ sentences: result.sentences }));
+      res.end(JSON.stringify({ sentences: result.sentences, words: result.words }));
       return;
     }
 
