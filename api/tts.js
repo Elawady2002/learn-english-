@@ -30,20 +30,54 @@ function loadLevelUnits(level) {
   return null;
 }
 
-async function synthesizeMp3(text) {
+async function synthesizeWithMeta(text, wantMeta = false) {
   const tts = new MsEdgeTTS();
-  await tts.setMetadata(
-    "en-US-ChristopherNeural",
-    OUTPUT_FORMAT.AUDIO_24KHZ_48KBITRATE_MONO_MP3
-  );
-  const { audioStream } = tts.toStream(text);
-  const chunks = [];
-  await new Promise((resolve, reject) => {
-    audioStream.on("data", (chunk) => chunks.push(chunk));
-    audioStream.on("end", resolve);
-    audioStream.on("error", reject);
-  });
-  return Buffer.concat(chunks);
+  try {
+    await tts.setMetadata(
+      "en-US-ChristopherNeural",
+      OUTPUT_FORMAT.AUDIO_24KHZ_48KBITRATE_MONO_MP3,
+      wantMeta
+        ? { sentenceBoundaryEnabled: true, wordBoundaryEnabled: false }
+        : undefined
+    );
+    const { audioStream, metadataStream } = tts.toStream(text);
+    const chunks = [];
+    const sentences = [];
+
+    if (wantMeta && metadataStream) {
+      metadataStream.on("data", (d) => {
+        try {
+          const parsed = JSON.parse(d.toString());
+          for (const m of parsed.Metadata || []) {
+            if (m.Type === "SentenceBoundary" && m.Data) {
+              sentences.push({
+                id: sentences.length,
+                start: Number((m.Data.Offset / 1e7).toFixed(3)),
+                end: Number(((m.Data.Offset + m.Data.Duration) / 1e7).toFixed(3)),
+              });
+            }
+          }
+        } catch {}
+      });
+    }
+
+    await new Promise((resolve, reject) => {
+      audioStream.on("data", (chunk) => {
+        if (!wantMeta) chunks.push(chunk);
+      });
+      audioStream.on("end", resolve);
+      audioStream.on("error", reject);
+    });
+
+    return {
+      mp3: wantMeta ? null : Buffer.concat(chunks),
+      sentences,
+    };
+  } finally {
+    try {
+      tts.close();
+    } catch {}
+  }
 }
 
 export default async function handler(req, res) {
@@ -52,6 +86,7 @@ export default async function handler(req, res) {
     const level = urlObj.searchParams.get("level");
     const id = urlObj.searchParams.get("id");
     const rawText = urlObj.searchParams.get("text");
+    const wantMeta = urlObj.searchParams.get("meta") === "1";
 
     let textToSpeak = "";
 
@@ -76,15 +111,27 @@ export default async function handler(req, res) {
       return;
     }
 
-    const mp3 = await synthesizeMp3(textToSpeak);
+    const result = await synthesizeWithMeta(textToSpeak, wantMeta);
+
+    if (wantMeta) {
+      res.statusCode = 200;
+      res.setHeader("Content-Type", "application/json");
+      res.setHeader(
+        "Cache-Control",
+        "public, max-age=31536000, s-maxage=31536000, immutable"
+      );
+      res.end(JSON.stringify({ sentences: result.sentences }));
+      return;
+    }
+
     res.statusCode = 200;
     res.setHeader("Content-Type", "audio/mpeg");
-    res.setHeader("Content-Length", String(mp3.length));
+    res.setHeader("Content-Length", String(result.mp3.length));
     res.setHeader(
       "Cache-Control",
       "public, max-age=31536000, s-maxage=31536000, immutable"
     );
-    res.end(mp3);
+    res.end(result.mp3);
   } catch (err) {
     res.statusCode = 500;
     res.setHeader("Content-Type", "application/json");

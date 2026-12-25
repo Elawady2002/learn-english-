@@ -9,6 +9,15 @@
   },
   "headers": [
     {
+      "source": "/audio/rts/timings.json",
+      "headers": [
+        {
+          "key": "Cache-Control",
+          "value": "public, max-age=300"
+        }
+      ]
+    },
+    {
       "source": "/audio/(.*)",
       "headers": [
         {
