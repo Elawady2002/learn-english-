@@ -53,10 +53,27 @@ function normalizeMatchText(s) {
     .trim();
 }
 
+function buildWeightedTimings(sentences, totalDuration) {
+  if (!sentences.length || !totalDuration || !isFinite(totalDuration)) return [];
+  const weights = sentences.map((s) => {
+    const commas = (s.text.match(/[,;:—-]/g) || []).length;
+    return Math.max(8, s.text.length + commas * 7 + 14);
+  });
+  const sum = weights.reduce((a, b) => a + b, 0);
+  let cursor = 0;
+  return sentences.map((s, idx) => {
+    const dur = (weights[idx] / sum) * totalDuration;
+    const start = Number(cursor.toFixed(3));
+    cursor += dur;
+    const end = Number(cursor.toFixed(3));
+    return { id: idx, start, end };
+  });
+}
+
 let timingsCachePromise = null;
 function getRtsTimings() {
   if (!timingsCachePromise) {
-    timingsCachePromise = fetch("/audio/rts/timings.json")
+    timingsCachePromise = fetch("/audio/rts/timings.json?v=2")
       .then((r) => (r.ok ? r.json() : {}))
       .catch(() => ({}));
   }
@@ -142,10 +159,31 @@ export function ReadToSpeakUnit({
       if (!alive) return;
 
       const hasStatic = Boolean(timingsData && timingsData[unit.id]);
-      setSentTimings(hasStatic ? timingsData[unit.id].sentences || [] : []);
+      if (hasStatic) {
+        setSentTimings(timingsData[unit.id].sentences || []);
+      } else {
+        setSentTimings([]);
+        // Fetch exact millisecond SentenceBoundary timings for /api/tts units
+        fetch(
+          `/api/tts?level=${encodeURIComponent(unit.level)}&id=${encodeURIComponent(
+            unit.id
+          )}&meta=1`
+        )
+          .then((r) => (r.ok ? r.json() : null))
+          .then((meta) => {
+            if (
+              alive &&
+              Array.isArray(meta?.sentences) &&
+              meta.sentences.length === sentences.length
+            ) {
+              setSentTimings(meta.sentences);
+            }
+          })
+          .catch(() => {});
+      }
 
       const src = hasStatic
-        ? `/audio/rts/${unit.id}.mp3`
+        ? `/audio/rts/${unit.id}.mp3?v=2`
         : `/api/tts?level=${encodeURIComponent(unit.level)}&id=${encodeURIComponent(
             unit.id
           )}`;
@@ -156,8 +194,13 @@ export function ReadToSpeakUnit({
 
       const onLoaded = () => {
         if (!alive) return;
-        setAudioDuration(el.duration || 0);
+        const dur = el.duration || 0;
+        setAudioDuration(dur);
         setAudioLoading(false);
+        // Fallback weighted timings only if exact timings haven't arrived yet
+        if (dur > 0 && sentTimingsRef.current.length === 0) {
+          setSentTimings(buildWeightedTimings(sentences, dur));
+        }
       };
 
       const onWaiting = () => {
@@ -184,7 +227,16 @@ export function ReadToSpeakUnit({
 
         const timings = sentTimingsRef.current;
         if (timings.length > 0) {
-          const found = timings.findIndex((st) => t >= st.start && t < st.end);
+          let found = -1;
+          for (let i = 0; i < timings.length; i++) {
+            const st = timings[i];
+            const nextStart =
+              i < timings.length - 1 ? timings[i + 1].start : st.end + 1.0;
+            if (t >= st.start && t < nextStart) {
+              found = i;
+              break;
+            }
+          }
           if (found !== -1) setActiveSentIdx(found);
         }
       };
