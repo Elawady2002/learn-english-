@@ -767,21 +767,25 @@ export function ReadToSpeakUnit({
               e.stopPropagation();
               handleWordTap(sentId, tok);
             }}
-            className={`cursor-pointer rounded-[3px] px-[1px] font-semibold transition-colors duration-100 ${
+            className={`cursor-pointer rounded-[4px] font-semibold ${
               isActiveWord
                 ? "bg-[#f6d97e] text-[#18191f] px-[3px] -mx-[2px]"
                 : isSelected
-                ? "bg-[#1d1e24]/[0.09] px-[2px] -mx-[1px] text-[#18191f]"
-                : "hover:bg-[#1d1e24]/[0.06]"
+                ? "px-[3px] -mx-[2px]"
+                : "rts-word rts-word-target px-[2px] -mx-[1px]"
             }`}
             style={
               isActiveWord
                 ? { borderBottom: "1.5px solid rgba(24,25,31,0.55)" }
+                : isSelected
+                ? {
+                    backgroundColor: `${unit.color}26`,
+                    color: unit.color,
+                    borderBottom: `1.5px solid ${unit.color}`,
+                  }
                 : {
-                    color: isSelected ? "#18191f" : "#1f3f7a",
-                    borderBottom: isSelected
-                      ? `1.5px solid ${unit.color}`
-                      : `1.5px dotted rgba(31,63,122,0.42)`,
+                    color: "#1f3f7a",
+                    borderBottom: `1.5px dotted rgba(31,63,122,0.42)`,
                   }
             }
             title="اضغط لعرض الترجمة والنطق"
@@ -798,13 +802,18 @@ export function ReadToSpeakUnit({
             e.stopPropagation();
             handleWordTap(sentId, tok);
           }}
-          className={`cursor-pointer rounded-[3px] px-[2px] -mx-[2px] transition-colors duration-100 ${
+          className={`cursor-pointer rounded-[4px] px-[2px] -mx-[2px] ${
             isActiveWord
               ? "bg-[#f6d97e] font-medium text-[#18191f]"
               : isSelected
-              ? "bg-[#1d1e24]/[0.08] font-medium"
-              : "hover:bg-black/[0.04]"
+              ? "font-medium"
+              : "rts-word"
           }`}
+          style={
+            !isActiveWord && isSelected
+              ? { backgroundColor: `${unit.color}22`, color: unit.color }
+              : undefined
+          }
         >
           {tok.text}
         </span>
@@ -1386,7 +1395,10 @@ export function ReadToSpeakUnit({
                       </button>
                     </div>
                   ) : (
-                    <div className="space-y-5 px-5 py-6 text-left sm:px-8">
+                    <div
+                      className="rts-passage space-y-5 px-5 py-6 text-left sm:px-8"
+                      style={{ "--rts-accent": unit.color }}
+                    >
                       {unit.paragraphs.map((_, pIdx) => (
                         <div key={pIdx} className="space-y-1.5">
                           {sentences
