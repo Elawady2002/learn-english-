@@ -95,6 +95,32 @@ export default async function handler(req, res) {
     const id = urlObj.searchParams.get("id");
     const rawText = urlObj.searchParams.get("text");
     const wantMeta = urlObj.searchParams.get("meta") === "1";
+    const wantTranslate = urlObj.searchParams.get("translate") === "1";
+
+    if (wantTranslate) {
+      const q = (rawText || "").trim().slice(0, 600);
+      if (!q) {
+        res.statusCode = 400;
+        res.setHeader("Content-Type", "application/json");
+        res.end(JSON.stringify({ error: "Missing text" }));
+        return;
+      }
+      const gUrl = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=en&tl=ar&dt=t&q=${encodeURIComponent(q)}`;
+      const gRes = await fetch(gUrl);
+      if (!gRes.ok) {
+        res.statusCode = 502;
+        res.setHeader("Content-Type", "application/json");
+        res.end(JSON.stringify({ ar: "" }));
+        return;
+      }
+      const data = await gRes.json();
+      const ar = (data?.[0] || []).map((seg) => seg?.[0] || "").join("").trim();
+      res.statusCode = 200;
+      res.setHeader("Content-Type", "application/json");
+      res.setHeader("Cache-Control", "public, max-age=31536000, s-maxage=31536000, immutable");
+      res.end(JSON.stringify({ ar }));
+      return;
+    }
 
     let textToSpeak = "";
 

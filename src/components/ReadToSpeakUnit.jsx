@@ -214,16 +214,10 @@ async function fetchArabicQuick(text, cacheMap) {
   if (!clean) return "";
   if (cacheMap.has(clean)) return cacheMap.get(clean);
   try {
-    const url = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=en&tl=ar&dt=t&q=${encodeURIComponent(
-      clean
-    )}`;
-    const res = await fetch(url);
+    const res = await fetch(`/api/tts?translate=1&text=${encodeURIComponent(clean)}`);
     if (res.ok) {
       const data = await res.json();
-      const ar = (data?.[0] || [])
-        .map((seg) => seg?.[0] || "")
-        .join("")
-        .trim();
+      const ar = (data?.ar || "").trim();
       if (ar) {
         cacheMap.set(clean, ar);
         return ar;
