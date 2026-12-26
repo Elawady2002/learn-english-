@@ -12,3 +12,24 @@
     font-family: "Cairo", -apple-system, BlinkMacSystemFont, sans-serif;
   }
 }
+
+/* Dynamic lesson-colored word hover & selection inside Read to Speak passage */
+.rts-passage ::selection {
+  background-color: color-mix(in srgb, var(--rts-accent, #2563eb) 28%, transparent);
+  color: #18191f;
+}
+
+.rts-word {
+  transition: background-color 110ms ease, color 110ms ease, border-color 110ms ease;
+}
+
+.rts-word:hover {
+  background-color: color-mix(in srgb, var(--rts-accent, #2563eb) 22%, transparent);
+  color: var(--rts-accent, #2563eb);
+}
+
+.rts-word-target:hover {
+  background-color: color-mix(in srgb, var(--rts-accent, #2563eb) 24%, transparent);
+  color: var(--rts-accent, #2563eb) !important;
+  border-bottom-color: var(--rts-accent, #2563eb) !important;
+}
