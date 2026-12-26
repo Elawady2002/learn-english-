@@ -10,7 +10,6 @@ import {
   Headphones,
   Languages,
   Lightbulb,
-  MessageCircle,
   Mic,
   MicOff,
   Pause,
@@ -768,21 +767,20 @@ export function ReadToSpeakUnit({
               e.stopPropagation();
               handleWordTap(sentId, tok);
             }}
-            className={`cursor-pointer rounded-md px-1 font-extrabold underline decoration-2 underline-offset-4 transition-colors duration-75 ${
+            className={`cursor-pointer rounded-[4px] px-[3px] -mx-[1px] font-bold transition-colors duration-75 ${
               isActiveWord
-                ? "bg-[#fde047] text-[#1d1e24] ring-2 ring-[#f59e0b]/45"
+                ? "bg-[#fde047] text-[#1d1e24]"
                 : isSelected
-                ? "ring-2 ring-offset-1"
+                ? "bg-black/10"
                 : "hover:opacity-80"
             }`}
             style={
               isActiveWord
-                ? { textDecorationColor: "#1d1e24" }
+                ? { borderBottom: "2px solid #1d1e24" }
                 : {
-                    backgroundColor: isSelected ? `${unit.color}38` : `${unit.color}20`,
+                    backgroundColor: isSelected ? `${unit.color}28` : `${unit.color}14`,
                     color: unit.color,
-                    textDecorationColor: unit.color,
-                    "--tw-ring-color": unit.color,
+                    borderBottom: `1.5px solid ${unit.color}88`,
                   }
             }
             title="اضغط لعرض الترجمة والنطق"
@@ -1344,13 +1342,9 @@ export function ReadToSpeakUnit({
                       </button>
                     </div>
                   ) : (
-                    <div className="space-y-4 px-5 py-6 text-left sm:px-8">
-                      <p className="font-ar text-right text-xs font-bold text-[#6b645c]" dir="rtl">
-                        اضغط على أي <span className="underline">كلمة</span> لعرض معناها ونطقها، أو أيقونة الترجمة بجانب الجملة لعرض الترجمة السياقية متصلة تحتها
-                      </p>
-
+                    <div className="space-y-5 px-5 py-6 text-left sm:px-8">
                       {unit.paragraphs.map((_, pIdx) => (
-                        <div key={pIdx} className="space-y-3">
+                        <div key={pIdx} className="space-y-1.5">
                           {sentences
                             .filter((s) => s.pIdx === pIdx)
                             .map((s) => {
@@ -1361,34 +1355,35 @@ export function ReadToSpeakUnit({
                               const hasWordReply =
                                 expandedWord && expandedWord.sentId === s.id;
                               const isSentSpeaking = speakingKey === `sent-${s.id}`;
+                              const hasAnyReply = hasWordReply || (isSentOpen && Boolean(sentAr));
 
                               return (
                                 <div key={s.id} className="relative">
-                                  {/* Parent Sentence Line */}
+                                  {/* Clean Editorial Parent Sentence Row */}
                                   <div
-                                    className={`group flex items-start justify-between gap-2.5 rounded-2xl px-3 py-2 transition-colors ${
+                                    className={`group flex items-start justify-between gap-3 rounded-xl px-2.5 py-1.5 transition-colors ${
                                       isActiveSent
-                                        ? "bg-yellow-300/55"
-                                        : isSentOpen || hasWordReply
-                                        ? "bg-[#e9dfce]/85"
-                                        : "hover:bg-black/[0.03]"
+                                        ? "bg-[#fde047]/35"
+                                        : hasAnyReply
+                                        ? "bg-black/[0.035]"
+                                        : "hover:bg-black/[0.025]"
                                     }`}
                                   >
-                                    <p className="flex-1 text-[17px] leading-[1.85] text-[#1d1e24] sm:text-[18px]">
+                                    <p className="flex-1 text-[17px] leading-[1.85] tracking-[-0.005em] text-[#1d1e24] sm:text-[18px]">
                                       {renderSentenceWords(s.id)}
                                     </p>
 
-                                    {/* Discreet Inline Sentence Actions */}
-                                    <div className="mt-1 flex shrink-0 items-center gap-1 opacity-75 transition-opacity group-hover:opacity-100">
+                                    {/* Calm Minimal Row Actions (no heavy gray pill clutter!) */}
+                                    <div className="mt-1.5 flex shrink-0 items-center gap-0.5">
                                       <button
                                         type="button"
                                         onClick={() => playSingleSentence(s.id)}
                                         title="اسمع الجملة"
-                                        className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-full transition hover:bg-black/10"
+                                        className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-full transition"
                                         style={
                                           isSentSpeaking
                                             ? { backgroundColor: unit.color, color: "#fff" }
-                                            : { color: "#4b4640" }
+                                            : { color: "rgba(29,30,36,0.38)" }
                                         }
                                       >
                                         <Volume2 className="h-3.5 w-3.5" />
@@ -1397,54 +1392,42 @@ export function ReadToSpeakUnit({
                                         type="button"
                                         onClick={() => toggleSentenceThread(s.id)}
                                         title={isSentOpen ? "إخفاء الترجمة" : "ترجمة الجملة"}
-                                        className="flex h-7 cursor-pointer items-center gap-1 rounded-full px-2 text-[11px] font-extrabold transition"
+                                        className="font-ar flex h-7 w-7 cursor-pointer items-center justify-center rounded-full text-[12px] font-extrabold transition"
                                         style={
                                           isSentOpen
                                             ? { backgroundColor: unit.color, color: "#fff" }
-                                            : {
-                                                backgroundColor: "rgba(29,30,36,0.08)",
-                                                color: "#3c3833",
-                                              }
+                                            : { color: "rgba(29,30,36,0.42)" }
                                         }
                                       >
-                                        <MessageCircle className="h-3 w-3" />
-                                        <span className="font-ar hidden sm:inline">ع</span>
+                                        ع
                                       </button>
                                     </div>
                                   </div>
 
-                                  {/* FACEBOOK-STYLE THREADED REPLIES (Curved vertical connector!) */}
+                                  {/* SEAMLESS FACEBOOK-STYLE THREADED REPLIES (Zero dangling lines, zero clutter!) */}
                                   <AnimatePresence initial={false}>
-                                    {(hasWordReply || isSentOpen) && (
+                                    {hasAnyReply && (
                                       <motion.div
                                         initial={{ opacity: 0, height: 0 }}
                                         animate={{ opacity: 1, height: "auto" }}
                                         exit={{ opacity: 0, height: 0 }}
-                                        transition={{ duration: 0.18 }}
+                                        transition={{ duration: 0.16 }}
                                         className="overflow-hidden"
                                       >
-                                        <div className="relative ml-5 mt-1 space-y-2 pb-1 pl-5">
-                                          {/* Vertical spine linking parent sentence to nested replies */}
-                                          <span
-                                            aria-hidden="true"
-                                            className="absolute top-0 bottom-5 left-0 w-[2px] rounded-full"
-                                            style={{ backgroundColor: `${unit.color}45` }}
-                                          />
-
-                                          {/* Word-level Nested Reply */}
+                                        <div className="relative ml-5 space-y-1.5 pt-1 pb-1.5 pl-6">
+                                          {/* Word-level Reply */}
                                           {hasWordReply && (
                                             <div className="relative">
-                                              {/* Curved Facebook-comment elbow */}
                                               <span
                                                 aria-hidden="true"
-                                                className="absolute -left-5 top-0 h-5 w-4 rounded-bl-xl border-b-2 border-l-2"
+                                                className="absolute -left-6 -top-2 h-[calc(50%+8px)] w-5 rounded-bl-xl border-b-[1.5px] border-l-[1.5px]"
                                                 style={{ borderColor: `${unit.color}55` }}
                                               />
                                               <div
-                                                className="flex items-start justify-between gap-3 rounded-2xl border bg-white/90 px-4 py-2.5"
-                                                style={{ borderColor: `${unit.color}45` }}
+                                                className="flex items-center justify-between gap-3 rounded-xl border bg-white/80 px-3.5 py-2"
+                                                style={{ borderColor: `${unit.color}30` }}
                                               >
-                                                <div className="flex shrink-0 items-center gap-1.5 pt-0.5">
+                                                <div className="flex shrink-0 items-center gap-1">
                                                   <button
                                                     type="button"
                                                     onClick={() =>
@@ -1454,47 +1437,41 @@ export function ReadToSpeakUnit({
                                                         0.9
                                                       )
                                                     }
-                                                    className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-full text-white transition hover:brightness-110"
+                                                    className="flex h-6 w-6 cursor-pointer items-center justify-center rounded-full text-white transition hover:brightness-110"
                                                     style={{ backgroundColor: unit.color }}
                                                     title="اسمع نطق الكلمة"
                                                   >
-                                                    <Volume2 className="h-3.5 w-3.5" />
+                                                    <Volume2 className="h-3 w-3" />
                                                   </button>
                                                   <button
                                                     type="button"
                                                     onClick={() => setExpandedWord(null)}
-                                                    className="flex h-6 w-6 cursor-pointer items-center justify-center rounded-full text-xs font-bold text-[#6b645c] hover:bg-black/10"
+                                                    className="flex h-6 w-6 cursor-pointer items-center justify-center rounded-full text-[11px] font-bold text-[#6b645c] hover:bg-black/10"
                                                   >
                                                     ✕
                                                   </button>
                                                 </div>
 
                                                 <div className="min-w-0 flex-1 text-right" dir="rtl">
-                                                  <div className="flex flex-wrap items-center justify-end gap-1.5">
-                                                    {expandedWord.pos && (
-                                                      <span className="rounded bg-black/5 px-1.5 py-0.5 text-[10px] font-bold text-[#6b645c]" dir="ltr">
-                                                        {expandedWord.pos}
-                                                      </span>
-                                                    )}
+                                                  <div className="flex flex-wrap items-baseline justify-end gap-2">
+                                                    <span className="font-ar text-[13.5px] font-extrabold text-[#1d1e24]">
+                                                      {expandedWord.loading ? "..." : expandedWord.ar}
+                                                    </span>
                                                     <span
-                                                      className="text-sm font-extrabold"
+                                                      className="text-xs font-extrabold"
                                                       style={{ color: unit.color }}
                                                       dir="ltr"
                                                     >
                                                       {expandedWord.surface || expandedWord.word}
                                                     </span>
+                                                    {expandedWord.pos && (
+                                                      <span className="text-[10px] font-bold text-[#787067]" dir="ltr">
+                                                        {expandedWord.pos}
+                                                      </span>
+                                                    )}
                                                   </div>
-                                                  {expandedWord.loading ? (
-                                                    <p className="font-ar mt-0.5 text-xs font-semibold text-[#6b645c]">
-                                                      جاري جلب المعنى...
-                                                    </p>
-                                                  ) : (
-                                                    <p className="font-ar mt-0.5 text-sm font-extrabold text-[#1d1e24]">
-                                                      {expandedWord.ar}
-                                                    </p>
-                                                  )}
                                                   {expandedWord.enDef && (
-                                                    <p className="mt-0.5 text-left text-[11px] font-semibold text-[#5c554d]" dir="ltr">
+                                                    <p className="mt-0.5 text-left text-[11px] font-medium text-[#6b645c]" dir="ltr">
                                                       {expandedWord.enDef}
                                                     </p>
                                                   )}
@@ -1503,32 +1480,24 @@ export function ReadToSpeakUnit({
                                             </div>
                                           )}
 
-                                          {/* Sentence-level Contextual Arabic Reply */}
+                                          {/* Clean Sentence-level Contextual Arabic Reply */}
                                           {isSentOpen && sentAr && (
                                             <div className="relative">
                                               <span
                                                 aria-hidden="true"
-                                                className="absolute -left-5 top-0 h-5 w-4 rounded-bl-xl border-b-2 border-l-2"
+                                                className={`absolute -left-6 w-5 rounded-bl-xl border-b-[1.5px] border-l-[1.5px] ${
+                                                  hasWordReply
+                                                    ? "-top-5 h-[calc(50%+20px)]"
+                                                    : "-top-2 h-[calc(50%+8px)]"
+                                                }`}
                                                 style={{ borderColor: `${unit.color}55` }}
                                               />
-                                              <div className="flex items-start justify-between gap-3 rounded-2xl border border-black/8 bg-[#e6dccb]/75 px-4 py-2.5">
-                                                <button
-                                                  type="button"
-                                                  onClick={() => playSingleSentence(s.id)}
-                                                  className="mt-0.5 flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center rounded-full bg-[#1d1e24]/10 text-[#1d1e24] transition hover:bg-[#1d1e24]/20"
-                                                  title="إعادة سماع الجملة"
-                                                >
-                                                  <Volume2 className="h-3.5 w-3.5" />
-                                                </button>
-                                                <div className="flex-1 text-right" dir="rtl">
-                                                  <span className="font-ar mb-0.5 inline-block text-[10px] font-bold text-[#6b645c]">
-                                                    الترجمة السياقية للجملة
-                                                  </span>
-                                                  <p className="font-ar text-[14px] font-extrabold leading-relaxed text-[#1d1e24]">
-                                                    {sentAr}
-                                                  </p>
-                                                </div>
-                                              </div>
+                                              <p
+                                                className="font-ar rounded-xl border border-black/[0.06] bg-white/65 px-4 py-2 text-right text-[14px] font-bold leading-relaxed text-[#2d2926]"
+                                                dir="rtl"
+                                              >
+                                                {sentAr}
+                                              </p>
                                             </div>
                                           )}
                                         </div>
