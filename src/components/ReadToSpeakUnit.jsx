@@ -1328,39 +1328,36 @@ export function ReadToSpeakUnit({
                       </h2>
                     </div>
 
-                    <div className="flex items-center gap-2">
+                    <div className="flex items-center gap-1.5">
                       {!hidePassage && (
                         <button
                           type="button"
                           onClick={handleToggleAllThreads}
-                          className="font-ar inline-flex cursor-pointer items-center gap-1.5 rounded-full border border-black/10 px-3.5 py-1.5 text-xs font-extrabold transition hover:brightness-95"
+                          title={showAllAr ? "إخفاء ترجمة الكل" : "ترجمة كل الجمل"}
+                          aria-label={showAllAr ? "إخفاء ترجمة الكل" : "ترجمة كل الجمل"}
+                          className="flex h-8 w-8 cursor-pointer items-center justify-center rounded-full border border-black/10 transition hover:brightness-95"
                           style={
                             showAllAr
                               ? { backgroundColor: "#1d1e24", color: "#f3ece1" }
                               : { backgroundColor: "#e6dccb", color: "#1d1e24" }
                           }
                         >
-                          <Languages className="h-3.5 w-3.5" />
-                          <span>{showAllAr ? "إخفاء الترجمة" : "ترجمة الكل"}</span>
+                          <Languages className="h-4 w-4" />
                         </button>
                       )}
 
                       <button
                         type="button"
                         onClick={() => setHidePassage((v) => !v)}
-                        className="inline-flex cursor-pointer items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-extrabold text-white transition hover:brightness-110"
+                        title={hidePassage ? "إظهار النص" : "إخفاء النص"}
+                        aria-label={hidePassage ? "إظهار النص" : "إخفاء النص"}
+                        className="flex h-8 w-8 cursor-pointer items-center justify-center rounded-full text-white transition hover:brightness-110"
                         style={{ backgroundColor: unit.color }}
                       >
                         {hidePassage ? (
-                          <>
-                            <Eye className="h-3.5 w-3.5" />
-                            <span className="font-ar">إظهار النص</span>
-                          </>
+                          <Eye className="h-4 w-4" />
                         ) : (
-                          <>
-                            <EyeOff className="h-3.5 w-3.5" />
-                            <span className="font-ar">إخفاء النص</span>
-                          </>
+                          <EyeOff className="h-4 w-4" />
                         )}
                       </button>
                     </div>
@@ -1438,15 +1435,16 @@ export function ReadToSpeakUnit({
                                       <button
                                         type="button"
                                         onClick={() => toggleSentenceThread(s.id)}
-                                        title={isSentOpen ? "إخفاء الترجمة" : "ترجمة الجملة"}
-                                        className="font-ar flex h-7 w-7 cursor-pointer items-center justify-center rounded-full text-[12px] font-extrabold transition hover:bg-black/[0.06]"
+                                        title={isSentOpen ? "إخفاء ترجمة الجملة" : "ترجمة الجملة"}
+                                        aria-label={isSentOpen ? "إخفاء ترجمة الجملة" : "ترجمة الجملة"}
+                                        className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-full transition hover:bg-black/[0.06]"
                                         style={
                                           isSentOpen
                                             ? { backgroundColor: unit.color, color: "#fff" }
                                             : { color: "rgba(29,30,36,0.35)" }
                                         }
                                       >
-                                        ع
+                                        <Languages className="h-3.5 w-3.5" />
                                       </button>
                                     </div>
                                   </div>
