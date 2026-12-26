@@ -114,59 +114,43 @@ export function SpeedDialPopover({ speed, onChangeSpeed, accentColor = "#2563eb"
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: 6, scale: 0.95 }}
             transition={{ type: "spring", stiffness: 460, damping: 32 }}
-            className="absolute right-0 bottom-full z-40 mb-3 w-[272px] rounded-[26px] border border-white/15 bg-[#23252d]/95 p-4 text-center backdrop-blur-xl"
-            style={{ boxShadow: "0 18px 45px rgba(0,0,0,0.45)" }}
+            className="absolute right-0 bottom-full z-40 mb-2.5 w-56 rounded-2xl border border-white/15 bg-[#23252d]/95 p-3 text-center backdrop-blur-xl"
+            style={{ boxShadow: "0 14px 36px rgba(0,0,0,0.45)" }}
           >
-            {/* Active Speed Heading */}
-            <p
-              className="text-lg font-extrabold tracking-tight tabular-nums"
-              style={{ color: accentColor }}
-            >
-              {activeStop.value}× · {activeStop.label}
-            </p>
-            <p className="font-ar mt-0.5 text-xs font-bold text-white/65" dir="rtl">
-              {activeStop.labelAr} — اسحب البكرة أو اختار
-            </p>
-
-            {/* Quick Pinned Presets (0.75× and 1×) */}
-            <div className="mt-3 flex items-center justify-center gap-2">
-              {[0.75, 1].map((preset) => {
-                const isActive = Math.abs(speed - preset) < 0.01;
-                return (
-                  <button
-                    key={preset}
-                    type="button"
-                    onClick={() => {
-                      const idx = SPEED_STOPS.findIndex((s) => s.value === preset);
-                      selectIndex(idx);
-                    }}
-                    className={`cursor-pointer rounded-full px-3 py-1 text-[11px] font-extrabold transition ${
-                      isActive
-                        ? "text-white"
-                        : "bg-white/[0.08] text-white/65 hover:bg-white/[0.14] hover:text-white"
-                    }`}
-                    style={isActive ? { backgroundColor: accentColor } : undefined}
-                  >
-                    {preset === 0.75 ? "0.75× · أساسي" : "1× · طبيعي"}
-                  </button>
-                );
-              })}
+            {/* Minimal single-line speed readout */}
+            <div className="flex items-baseline justify-center gap-1.5">
+              <span
+                className="text-base font-extrabold tracking-tight tabular-nums"
+                style={{ color: accentColor }}
+              >
+                {activeStop.value}×
+              </span>
+              <span className="font-ar text-[11px] font-bold text-white/60" dir="rtl">
+                {activeStop.labelAr}
+              </span>
             </div>
 
-            {/* Interactive Detented Track Slider */}
-            <div className="mt-4 px-1">
+            {/* Slim tactile detented track slider */}
+            <div className="mt-2.5">
               <div
                 ref={trackRef}
                 onPointerDown={handleTrackPointerDown}
                 onPointerMove={handleTrackPointerMove}
                 onPointerUp={handleTrackPointerUp}
                 onPointerCancel={handleTrackPointerUp}
-                className="relative flex h-11 cursor-pointer touch-none select-none items-center rounded-full bg-white/[0.11] px-2"
+                className="relative flex h-7 cursor-pointer touch-none select-none items-center rounded-full bg-white/[0.12]"
               >
                 {/* Filled Active Track */}
                 <motion.div
                   className="pointer-events-none absolute top-0 bottom-0 left-0 rounded-full"
-                  animate={{ width: `calc(${pct}% + ${pct === 0 ? 22 : pct === 100 ? 0 : 12}px)` }}
+                  animate={{
+                    width:
+                      currentIdx === 0
+                        ? "28px"
+                        : currentIdx === SPEED_STOPS.length - 1
+                        ? "100%"
+                        : `calc(${pct}% + 14px - ${pct * 0.28}px)`,
+                  }}
                   transition={{ type: "spring", stiffness: 520, damping: 38 }}
                   style={{
                     backgroundColor: accentColor,
@@ -174,34 +158,28 @@ export function SpeedDialPopover({ speed, onChangeSpeed, accentColor = "#2563eb"
                   }}
                 />
 
-                {/* Snap Detent Dots */}
+                {/* Subtle Snap Dots */}
                 <div className="pointer-events-none relative z-10 flex w-full items-center justify-between px-3">
                   {SPEED_STOPS.map((stop, idx) => (
                     <span
                       key={stop.value}
-                      className={`h-1.5 w-1.5 rounded-full transition-opacity ${
+                      className={`h-1 w-1 rounded-full transition-opacity ${
                         idx === currentIdx ? "opacity-0" : "bg-white/45"
                       }`}
                     />
                   ))}
                 </div>
 
-                {/* Large Tactile White Thumb */}
+                {/* Sleek Circular White Thumb */}
                 <motion.div
                   animate={{
-                    left: `calc(${pct}% - ${pct * 0.44}px)`,
-                    scale: dragging ? 1.12 : 1,
+                    left: `calc(${pct}% - ${pct * 0.28}px)`,
+                    scale: dragging ? 1.1 : 1,
                   }}
                   transition={{ type: "spring", stiffness: 540, damping: 34 }}
-                  className="pointer-events-none absolute top-1/2 z-20 h-11 w-11 -translate-y-1/2 rounded-full bg-white"
-                  style={{ boxShadow: "0 4px 16px rgba(0,0,0,0.35)" }}
+                  className="pointer-events-none absolute top-1/2 z-20 h-7 w-7 -translate-y-1/2 rounded-full bg-white"
+                  style={{ boxShadow: "0 2px 10px rgba(0,0,0,0.35)" }}
                 />
-              </div>
-
-              <div className="mt-2 flex items-center justify-between px-1 text-[10px] font-bold text-white/45 tabular-nums">
-                {SPEED_STOPS.map((s) => (
-                  <span key={s.value}>{s.value}×</span>
-                ))}
               </div>
             </div>
           </motion.div>
