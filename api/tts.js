@@ -98,26 +98,45 @@ export default async function handler(req, res) {
     const wantTranslate = urlObj.searchParams.get("translate") === "1";
 
     if (wantTranslate) {
-      const q = (rawText || "").trim().slice(0, 600);
+      const q = (rawText || "").trim().slice(0, 500);
       if (!q) {
         res.statusCode = 400;
         res.setHeader("Content-Type", "application/json");
         res.end(JSON.stringify({ error: "Missing text" }));
         return;
       }
-      const gUrl = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=en&tl=ar&dt=t&q=${encodeURIComponent(q)}`;
-      const gRes = await fetch(gUrl);
-      if (!gRes.ok) {
-        res.statusCode = 502;
-        res.setHeader("Content-Type", "application/json");
-        res.end(JSON.stringify({ ar: "" }));
-        return;
+
+      let ar = "";
+      try {
+        const mUrl = `https://api.mymemory.translated.net/get?q=${encodeURIComponent(q)}&langpair=en|ar`;
+        const mRes = await fetch(mUrl);
+        if (mRes.ok) {
+          const mData = await mRes.json();
+          const txt = mData?.responseData?.translatedText || "";
+          if (txt && !/MYMEMORY WARNING/i.test(txt)) {
+            ar = txt.trim();
+          }
+        }
+      } catch {}
+
+      if (!ar) {
+        try {
+          const gUrl = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=en&tl=ar&dt=t&q=${encodeURIComponent(q)}`;
+          const gRes = await fetch(gUrl, {
+            headers: { "User-Agent": "Mozilla/5.0" },
+          });
+          if (gRes.ok) {
+            const data = await gRes.json();
+            ar = (data?.[0] || []).map((seg) => seg?.[0] || "").join("").trim();
+          }
+        } catch {}
       }
-      const data = await gRes.json();
-      const ar = (data?.[0] || []).map((seg) => seg?.[0] || "").join("").trim();
-      res.statusCode = 200;
+
+      res.statusCode = ar ? 200 : 502;
       res.setHeader("Content-Type", "application/json");
-      res.setHeader("Cache-Control", "public, max-age=31536000, s-maxage=31536000, immutable");
+      if (ar) {
+        res.setHeader("Cache-Control", "public, max-age=31536000, s-maxage=31536000, immutable");
+      }
       res.end(JSON.stringify({ ar }));
       return;
     }
