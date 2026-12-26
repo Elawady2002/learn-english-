@@ -767,20 +767,21 @@ export function ReadToSpeakUnit({
               e.stopPropagation();
               handleWordTap(sentId, tok);
             }}
-            className={`cursor-pointer rounded-[4px] px-[3px] -mx-[1px] font-bold transition-colors duration-75 ${
+            className={`cursor-pointer rounded-[3px] px-[1px] font-semibold transition-colors duration-100 ${
               isActiveWord
-                ? "bg-[#fde047] text-[#1d1e24]"
+                ? "bg-[#f6d97e] text-[#18191f] px-[3px] -mx-[2px]"
                 : isSelected
-                ? "bg-black/10"
-                : "hover:opacity-80"
+                ? "bg-[#1d1e24]/[0.09] px-[2px] -mx-[1px] text-[#18191f]"
+                : "hover:bg-[#1d1e24]/[0.06]"
             }`}
             style={
               isActiveWord
-                ? { borderBottom: "2px solid #1d1e24" }
+                ? { borderBottom: "1.5px solid rgba(24,25,31,0.55)" }
                 : {
-                    backgroundColor: isSelected ? `${unit.color}28` : `${unit.color}14`,
-                    color: unit.color,
-                    borderBottom: `1.5px solid ${unit.color}88`,
+                    color: isSelected ? "#18191f" : "#1f3f7a",
+                    borderBottom: isSelected
+                      ? `1.5px solid ${unit.color}`
+                      : `1.5px dotted rgba(31,63,122,0.42)`,
                   }
             }
             title="اضغط لعرض الترجمة والنطق"
@@ -797,12 +798,12 @@ export function ReadToSpeakUnit({
             e.stopPropagation();
             handleWordTap(sentId, tok);
           }}
-          className={`cursor-pointer rounded-md px-[2px] -mx-[2px] transition-colors duration-75 ${
+          className={`cursor-pointer rounded-[3px] px-[2px] -mx-[2px] transition-colors duration-100 ${
             isActiveWord
-              ? "bg-[#fde047] font-semibold text-[#1d1e24]"
+              ? "bg-[#f6d97e] font-medium text-[#18191f]"
               : isSelected
-              ? "bg-[#1d1e24]/12 font-semibold underline decoration-dotted underline-offset-4"
-              : "hover:bg-black/[0.06]"
+              ? "bg-[#1d1e24]/[0.08] font-medium"
+              : "hover:bg-black/[0.04]"
           }`}
         >
           {tok.text}
@@ -1032,62 +1033,108 @@ export function ReadToSpeakUnit({
             />
           </div>
 
-          {/* Sleek Step-by-Step Navigation Bar */}
+          {/* Sleek Connected Horizontal Progress Stepper */}
           <nav
-            className="grid grid-cols-5 gap-1.5 rounded-2xl border border-white/10 p-1.5"
+            className="rounded-2xl border border-white/[0.08] px-4 py-3.5 sm:px-6"
             style={{ backgroundColor: theme.surfaceBg }}
             aria-label="Lesson steps"
           >
-            {STEPS.map((st) => {
-              const isAct = activeStep === st.num;
-              const reps = st.required > 0 ? stepReps[st.key] || 0 : 0;
-              const isDone =
-                st.required > 0
-                  ? reps >= st.required
-                  : st.key === "vocab"
-                  ? activatedCount >= unit.vocabulary.length
-                  : answeredCount >= unit.speakingPrompts.length;
+            <div className="relative flex items-start justify-between gap-1">
+              {/* Background hairline connecting all step circles */}
+              <span
+                aria-hidden="true"
+                className="pointer-events-none absolute top-[15px] right-[10%] left-[10%] h-[2px] rounded-full bg-white/[0.09]"
+              />
+              {/* Filled progress hairline up to the active step */}
+              <span
+                aria-hidden="true"
+                className="pointer-events-none absolute top-[15px] left-[10%] h-[2px] rounded-full transition-all duration-300"
+                style={{
+                  width: `${(stepIndex / (STEPS.length - 1)) * 80}%`,
+                  backgroundColor: unit.color,
+                }}
+              />
 
-              return (
-                <button
-                  key={st.num}
-                  type="button"
-                  onClick={() => handleSelectStep(st.num)}
-                  className="relative z-10 flex cursor-pointer flex-col items-center justify-center rounded-xl px-1.5 py-2.5 text-center transition-colors"
-                  style={{
-                    color: isAct ? "#ffffff" : "rgba(255,255,255,0.65)",
-                  }}
-                >
-                  {isAct && (
-                    <motion.span
-                      layoutId="rts-active-step-pill"
-                      transition={{ type: "spring", stiffness: 460, damping: 34 }}
-                      className="absolute inset-0 -z-10 rounded-xl"
-                      style={{ backgroundColor: unit.color }}
-                    />
-                  )}
-                  <span className="flex items-center gap-1 text-[10px] font-extrabold tracking-wider opacity-85">
-                    <span>{st.num}</span>
-                    {isDone && (
-                      <Check
-                        className={`h-3 w-3 stroke-[3] ${
-                          isAct ? "text-white" : "text-[#4ade80]"
-                        }`}
-                      />
-                    )}
-                  </span>
-                  <span className="mt-0.5 text-[11px] font-extrabold sm:text-xs">
-                    {st.label}
-                  </span>
-                  <span
-                    className="font-ar mt-0.5 hidden text-[10px] font-semibold opacity-85 sm:block"
-                    dir="rtl"
+              {STEPS.map((st, idx) => {
+                const isAct = activeStep === st.num;
+                const reps = st.required > 0 ? stepReps[st.key] || 0 : 0;
+                const isDone =
+                  st.required > 0
+                    ? reps >= st.required
+                    : st.key === "vocab"
+                    ? activatedCount >= unit.vocabulary.length
+                    : answeredCount >= unit.speakingPrompts.length;
+                const badgeText =
+                  st.required > 0
+                    ? `${reps}/${st.required}`
+                    : st.key === "vocab"
+                    ? `${activatedCount}/${unit.vocabulary.length}`
+                    : `${answeredCount}/${unit.speakingPrompts.length}`;
+
+                return (
+                  <button
+                    key={st.num}
+                    type="button"
+                    onClick={() => handleSelectStep(st.num)}
+                    className="group relative z-10 flex flex-1 cursor-pointer flex-col items-center gap-1.5 text-center transition"
                   >
-                    {st.required > 0 ? `${reps}/${st.required}` : st.ar}
-                  </span>
-                </button>
-              );
-            })}
+                    <span
+                      className={`flex h-8 w-8 items-center justify-center rounded-full text-xs font-extrabold transition-all duration-200 ${
+                        isAct ? "scale-110 ring-4" : "group-hover:scale-105"
+                      }`}
+                      style={
+                        isDone && !isAct
+                          ? {
+                              backgroundColor: "#16a34a",
+                              color: "#ffffff",
+                            }
+                          : isAct
+                          ? {
+                              backgroundColor: unit.color,
+                              color: "#ffffff",
+                              boxShadow: `0 0 0 4px ${unit.color}30`,
+                            }
+                          : {
+                              backgroundColor: theme.pageBg,
+                              color: idx < stepIndex ? "rgba(255,255,255,0.85)" : "rgba(255,255,255,0.48)",
+                              border: `1.5px solid ${
+                                idx < stepIndex ? `${unit.color}88` : "rgba(255,255,255,0.14)"
+                              }`,
+                            }
+                      }
+                    >
+                      {isDone && !isAct ? (
+                        <Check className="h-3.5 w-3.5 stroke-[3]" />
+                      ) : (
+                        idx + 1
+                      )}
+                    </span>
+
+                    <div className="flex flex-col items-center leading-tight">
+                      <span
+                        className={`text-[11px] font-bold transition-colors sm:text-xs ${
+                          isAct ? "text-white" : "text-white/55 group-hover:text-white/85"
+                        }`}
+                      >
+                        {st.label}
+                      </span>
+                      <span
+                        className="mt-0.5 text-[10px] font-bold tabular-nums"
+                        style={{
+                          color: isDone
+                            ? "#4ade80"
+                            : isAct
+                            ? "rgba(255,255,255,0.75)"
+                            : "rgba(255,255,255,0.35)",
+                        }}
+                      >
+                        {badgeText}
+                      </span>
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
           </nav>
         </header>
 
@@ -1363,27 +1410,27 @@ export function ReadToSpeakUnit({
                                   <div
                                     className={`group flex items-start justify-between gap-3 rounded-xl px-2.5 py-1.5 transition-colors ${
                                       isActiveSent
-                                        ? "bg-[#fde047]/35"
+                                        ? "bg-[#f6d97e]/22"
                                         : hasAnyReply
-                                        ? "bg-black/[0.035]"
-                                        : "hover:bg-black/[0.025]"
+                                        ? "bg-black/[0.025]"
+                                        : "hover:bg-black/[0.02]"
                                     }`}
                                   >
-                                    <p className="flex-1 text-[17px] leading-[1.85] tracking-[-0.005em] text-[#1d1e24] sm:text-[18px]">
+                                    <p className="flex-1 text-[17px] leading-[1.9] tracking-[-0.005em] text-[#242320] sm:text-[18px]">
                                       {renderSentenceWords(s.id)}
                                     </p>
 
-                                    {/* Calm Minimal Row Actions (no heavy gray pill clutter!) */}
+                                    {/* Ultra-quiet Row Actions */}
                                     <div className="mt-1.5 flex shrink-0 items-center gap-0.5">
                                       <button
                                         type="button"
                                         onClick={() => playSingleSentence(s.id)}
                                         title="اسمع الجملة"
-                                        className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-full transition"
+                                        className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-full transition hover:bg-black/[0.06]"
                                         style={
                                           isSentSpeaking
                                             ? { backgroundColor: unit.color, color: "#fff" }
-                                            : { color: "rgba(29,30,36,0.38)" }
+                                            : { color: "rgba(29,30,36,0.3)" }
                                         }
                                       >
                                         <Volume2 className="h-3.5 w-3.5" />
@@ -1392,11 +1439,11 @@ export function ReadToSpeakUnit({
                                         type="button"
                                         onClick={() => toggleSentenceThread(s.id)}
                                         title={isSentOpen ? "إخفاء الترجمة" : "ترجمة الجملة"}
-                                        className="font-ar flex h-7 w-7 cursor-pointer items-center justify-center rounded-full text-[12px] font-extrabold transition"
+                                        className="font-ar flex h-7 w-7 cursor-pointer items-center justify-center rounded-full text-[12px] font-extrabold transition hover:bg-black/[0.06]"
                                         style={
                                           isSentOpen
                                             ? { backgroundColor: unit.color, color: "#fff" }
-                                            : { color: "rgba(29,30,36,0.42)" }
+                                            : { color: "rgba(29,30,36,0.35)" }
                                         }
                                       >
                                         ع
@@ -1404,7 +1451,7 @@ export function ReadToSpeakUnit({
                                     </div>
                                   </div>
 
-                                  {/* SEAMLESS FACEBOOK-STYLE THREADED REPLIES (Zero dangling lines, zero clutter!) */}
+                                  {/* SEAMLESS FACEBOOK-STYLE THREADED REPLIES (Calm neutral ink lines!) */}
                                   <AnimatePresence initial={false}>
                                     {hasAnyReply && (
                                       <motion.div
@@ -1414,19 +1461,15 @@ export function ReadToSpeakUnit({
                                         transition={{ duration: 0.16 }}
                                         className="overflow-hidden"
                                       >
-                                        <div className="relative ml-5 space-y-1.5 pt-1 pb-1.5 pl-6">
+                                        <div className="relative ml-5 space-y-1.5 pt-1 pb-2 pl-6">
                                           {/* Word-level Reply */}
                                           {hasWordReply && (
                                             <div className="relative">
                                               <span
                                                 aria-hidden="true"
-                                                className="absolute -left-6 -top-2 h-[calc(50%+8px)] w-5 rounded-bl-xl border-b-[1.5px] border-l-[1.5px]"
-                                                style={{ borderColor: `${unit.color}55` }}
+                                                className="absolute -left-6 -top-2 h-[calc(50%+8px)] w-5 rounded-bl-xl border-b-[1.5px] border-l-[1.5px] border-[#1d1e24]/15"
                                               />
-                                              <div
-                                                className="flex items-center justify-between gap-3 rounded-xl border bg-white/80 px-3.5 py-2"
-                                                style={{ borderColor: `${unit.color}30` }}
-                                              >
+                                              <div className="flex items-center justify-between gap-3 rounded-xl border border-black/[0.06] bg-white/75 px-3.5 py-2">
                                                 <div className="flex shrink-0 items-center gap-1">
                                                   <button
                                                     type="button"
@@ -1454,18 +1497,18 @@ export function ReadToSpeakUnit({
 
                                                 <div className="min-w-0 flex-1 text-right" dir="rtl">
                                                   <div className="flex flex-wrap items-baseline justify-end gap-2">
-                                                    <span className="font-ar text-[13.5px] font-extrabold text-[#1d1e24]">
+                                                    <span className="font-ar text-[13.5px] font-bold text-[#242320]">
                                                       {expandedWord.loading ? "..." : expandedWord.ar}
                                                     </span>
                                                     <span
-                                                      className="text-xs font-extrabold"
-                                                      style={{ color: unit.color }}
+                                                      className="text-xs font-bold"
+                                                      style={{ color: "#1f3f7a" }}
                                                       dir="ltr"
                                                     >
                                                       {expandedWord.surface || expandedWord.word}
                                                     </span>
                                                     {expandedWord.pos && (
-                                                      <span className="text-[10px] font-bold text-[#787067]" dir="ltr">
+                                                      <span className="text-[10px] font-semibold text-[#787067]" dir="ltr">
                                                         {expandedWord.pos}
                                                       </span>
                                                     )}
@@ -1485,15 +1528,14 @@ export function ReadToSpeakUnit({
                                             <div className="relative">
                                               <span
                                                 aria-hidden="true"
-                                                className={`absolute -left-6 w-5 rounded-bl-xl border-b-[1.5px] border-l-[1.5px] ${
+                                                className={`absolute -left-6 w-5 rounded-bl-xl border-b-[1.5px] border-l-[1.5px] border-[#1d1e24]/15 ${
                                                   hasWordReply
                                                     ? "-top-5 h-[calc(50%+20px)]"
                                                     : "-top-2 h-[calc(50%+8px)]"
                                                 }`}
-                                                style={{ borderColor: `${unit.color}55` }}
                                               />
                                               <p
-                                                className="font-ar rounded-xl border border-black/[0.06] bg-white/65 px-4 py-2 text-right text-[14px] font-bold leading-relaxed text-[#2d2926]"
+                                                className="font-ar rounded-xl border border-black/[0.05] bg-[#eae1d3]/80 px-4 py-2 text-right text-[14px] font-semibold leading-relaxed text-[#2d2926]"
                                                 dir="rtl"
                                               >
                                                 {sentAr}
@@ -1564,18 +1606,18 @@ export function ReadToSpeakUnit({
                 className="rounded-3xl border border-white/10 p-5 sm:p-7"
                 style={{ backgroundColor: theme.surfaceBg }}
               >
-                <div className="flex flex-wrap items-center justify-between gap-4 border-b border-white/10 pb-5">
-                  <div className="min-w-0 flex-1 text-left">
-                    <h2 className="text-xl font-extrabold text-white">
+                <div className="flex items-center justify-between gap-4 border-b border-white/[0.08] pb-4">
+                  <div className="text-left">
+                    <h2 className="text-lg font-extrabold tracking-tight text-white">
                       Active Vocabulary
                     </h2>
-                    <p className="font-ar mt-0.5 text-left text-xs font-semibold text-white/70" dir="rtl">
-                      اسمع كل كلمة ومثالها، والترجمة قدامك دايماً — علّم 5 استخدامات عشان تبقى Activated ✓
+                    <p className="mt-0.5 text-xs font-medium text-white/50">
+                      Listen, read the meaning, and track 5 real uses
                     </p>
                   </div>
 
-                  <span className="rounded-full border border-emerald-400/30 bg-emerald-500/15 px-4 py-1.5 text-xs font-extrabold text-[#4ade80] tabular-nums">
-                    {activatedCount} / {unit.vocabulary.length} Activated
+                  <span className="shrink-0 rounded-full border border-emerald-400/25 bg-emerald-500/10 px-3 py-1 text-xs font-extrabold text-[#4ade80] tabular-nums">
+                    {activatedCount} / {unit.vocabulary.length}
                   </span>
                 </div>
 
@@ -1755,17 +1797,17 @@ export function ReadToSpeakUnit({
                 className="rounded-3xl border border-white/10 p-5 sm:p-7"
                 style={{ backgroundColor: theme.surfaceBg }}
               >
-                <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/10 pb-5">
-                  <div className="min-w-0 flex-1 text-left">
-                    <h2 className="text-xl font-extrabold text-white">
+                <div className="flex items-center justify-between gap-4 border-b border-white/[0.08] pb-4">
+                  <div className="text-left">
+                    <h2 className="text-lg font-extrabold tracking-tight text-white">
                       Speaking Practice
                     </h2>
-                    <p className="font-ar mt-0.5 text-left text-xs font-semibold text-white/70" dir="rtl">
-                      اسمع السؤال، ولو احتجت مساعدة افتح «تلميح للإجابة»، وبعدها جاوب بصوتك وشوف تقييمك الفوري.
+                    <p className="mt-0.5 text-xs font-medium text-white/50">
+                      Listen, open a hint if needed, and answer out loud
                     </p>
                   </div>
-                  <span className="rounded-full border border-white/10 bg-white/[0.06] px-3.5 py-1.5 text-xs font-extrabold text-white/85 tabular-nums">
-                    {answeredCount} / {unit.speakingPrompts.length} answered
+                  <span className="shrink-0 rounded-full border border-white/10 bg-white/[0.05] px-3 py-1 text-xs font-extrabold text-white/75 tabular-nums">
+                    {answeredCount} / {unit.speakingPrompts.length}
                   </span>
                 </div>
 
@@ -1778,7 +1820,7 @@ export function ReadToSpeakUnit({
                   </p>
                 )}
 
-                <div className="mt-5 flex flex-col gap-4">
+                <div className="mt-4 flex flex-col gap-3">
                   {unit.speakingPrompts.map((prompt, pIdx) => {
                     const isRec = activePromptIdx === pIdx;
                     const transcript = promptTranscripts[pIdx] || "";
@@ -1801,63 +1843,45 @@ export function ReadToSpeakUnit({
                         style={{
                           backgroundColor: theme.pageBg,
                           borderColor: isRec
-                            ? "#ef4444"
-                            : "rgba(255,255,255,0.09)",
+                            ? "rgba(239,68,68,0.65)"
+                            : "rgba(255,255,255,0.07)",
                         }}
                       >
-                        {/* Question Row */}
-                        <div className="flex items-start gap-3">
-                          <span
-                            className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-xs font-extrabold text-white"
-                            style={{ backgroundColor: unit.color }}
-                          >
-                            {pIdx + 1}
-                          </span>
-                          <p className="flex-1 text-base font-extrabold leading-relaxed text-white sm:text-[17px]">
-                            {prompt}
-                          </p>
-                        </div>
+                        {/* Top Row: Subtle Index + Question + Quiet Speaker Icon */}
+                        <div className="flex items-start justify-between gap-3">
+                          <div className="flex items-start gap-3">
+                            <span className="mt-1 text-xs font-extrabold tracking-wider text-white/35 tabular-nums">
+                              0{pIdx + 1}
+                            </span>
+                            <p className="text-[15.5px] font-bold leading-relaxed text-white/95 sm:text-[16.5px]">
+                              {prompt}
+                            </p>
+                          </div>
 
-                        {/* Clean Controls Row: Hear Question + Hint + Speak Answer */}
-                        <div className="mt-4 flex flex-wrap items-center gap-2">
                           <button
                             type="button"
                             onClick={() =>
                               speakWithIndicator(`prompt-${pIdx}`, prompt, 0.94)
                             }
-                            className={`inline-flex h-10 cursor-pointer items-center gap-2 rounded-full border border-white/10 px-4 text-xs font-extrabold transition hover:bg-white/[0.12] ${
-                              isPromptPlaying ? "text-white ring-2 ring-white/40" : "text-white/85"
+                            title="اسمع السؤال"
+                            className={`flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-full transition ${
+                              isPromptPlaying
+                                ? "text-white ring-2 ring-white/35"
+                                : "text-white/50 hover:bg-white/[0.08] hover:text-white"
                             }`}
-                            style={{
-                              backgroundColor: isPromptPlaying
-                                ? unit.color
-                                : "rgba(255,255,255,0.06)",
-                            }}
+                            style={isPromptPlaying ? { backgroundColor: unit.color } : undefined}
                           >
                             <Volume2 className="h-4 w-4" />
-                            <span className="font-ar">اسمع السؤال</span>
                           </button>
+                        </div>
 
-                          <button
-                            type="button"
-                            onClick={() => toggleHint(pIdx, prompt)}
-                            className={`inline-flex h-10 cursor-pointer items-center gap-1.5 rounded-full border px-4 text-xs font-extrabold transition ${
-                              hintOpen
-                                ? "border-[#fde047]/50 bg-[#fde047]/15 text-[#fde047]"
-                                : "border-white/10 bg-white/[0.06] text-white/80 hover:bg-white/[0.12]"
-                            }`}
-                          >
-                            <Lightbulb className="h-4 w-4" />
-                            <span className="font-ar">
-                              {hintOpen ? "إخفاء التلميح" : "تلميح للإجابة"}
-                            </span>
-                          </button>
-
+                        {/* Calm Hairline Action Bar: 1 Primary CTA + 1 Quiet Hint Toggle */}
+                        <div className="mt-4 flex items-center justify-between gap-3 border-t border-white/[0.06] pt-3.5" dir="rtl">
                           <button
                             type="button"
                             onClick={() => togglePromptMic(pIdx)}
-                            className={`inline-flex h-10 cursor-pointer items-center gap-2 rounded-full px-5 text-xs font-extrabold text-white transition hover:brightness-110 ${
-                              isRec ? "animate-pulse ring-2 ring-red-400" : ""
+                            className={`inline-flex h-9 cursor-pointer items-center gap-2 rounded-full px-4 text-xs font-bold text-white transition hover:brightness-110 ${
+                              isRec ? "animate-pulse ring-2 ring-red-400/70" : ""
                             }`}
                             style={{
                               backgroundColor: isRec ? "#dc2626" : unit.color,
@@ -1865,15 +1889,30 @@ export function ReadToSpeakUnit({
                           >
                             {isRec ? (
                               <>
-                                <MicOff className="h-4 w-4" />
+                                <MicOff className="h-3.5 w-3.5" />
                                 <span className="font-ar">إيقاف التسجيل</span>
                               </>
                             ) : (
                               <>
-                                <Mic className="h-4 w-4" />
+                                <Mic className="h-3.5 w-3.5" />
                                 <span className="font-ar">جاوب بصوتك</span>
                               </>
                             )}
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={() => toggleHint(pIdx, prompt)}
+                            className={`inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-full px-3 text-xs font-semibold transition ${
+                              hintOpen
+                                ? "bg-[#f6d97e]/15 text-[#f6d97e]"
+                                : "text-white/55 hover:bg-white/[0.06] hover:text-white/90"
+                            }`}
+                          >
+                            <Lightbulb className="h-3.5 w-3.5" />
+                            <span className="font-ar">
+                              {hintOpen ? "إخفاء التلميح" : "تلميح"}
+                            </span>
                           </button>
                         </div>
 
