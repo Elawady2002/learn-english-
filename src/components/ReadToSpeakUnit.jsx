@@ -1,31 +1,44 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import { motion } from "framer-motion";
+import { AnimatePresence, motion } from "framer-motion";
 import {
   ArrowLeft,
+  ArrowRight,
   BookOpen,
   Check,
   Eye,
   EyeOff,
   Headphones,
+  Languages,
   Lightbulb,
+  MessageCircle,
   Mic,
   MicOff,
   Pause,
   Play,
-  Repeat,
   RotateCcw,
-  Sparkles,
   Volume2,
 } from "lucide-react";
 import { soundEngine } from "../utils/soundEngine";
+import { SpeedDialPopover } from "./SpeedDialPopover";
+import { buildPromptHint } from "../utils/speakingHints";
 
 const STEPS = [
-  { num: "01", label: "Listen", ar: "اسمع (النص مخفي)", phase: "INPUT" },
-  { num: "02", label: "Shadow", ar: "قلّد مع الصوت", phase: "INPUT" },
-  { num: "03", label: "Read", ar: "اقرأ بصوت عالي", phase: "INPUT" },
-  { num: "04", label: "Word Grid", ar: "فعّل الكلمات (5×)", phase: "OUTPUT" },
-  { num: "05", label: "Speak", ar: "جاوب بصوتك", phase: "OUTPUT" },
+  { num: "01", key: "listen", label: "Listen", ar: "اسمع (3×)", required: 3 },
+  { num: "02", key: "shadow", label: "Shadow", ar: "قلّد (3×)", required: 3 },
+  { num: "03", key: "read", label: "Read", ar: "اقرأ (5×)", required: 5 },
+  { num: "04", key: "vocab", label: "Word Grid", ar: "الكلمات (5×)", required: 0 },
+  { num: "05", key: "speak", label: "Speak", ar: "جاوب بصوتك", required: 0 },
 ];
+
+const STEP_STORAGE_KEY = "rts_step_reps_v1";
+
+function readAllStepReps() {
+  try {
+    return JSON.parse(localStorage.getItem(STEP_STORAGE_KEY) || "{}");
+  } catch {
+    return {};
+  }
+}
 
 function splitSentences(paragraphs) {
   const flat = [];
@@ -45,31 +58,6 @@ function escapeRegExp(s) {
   return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
-function normalizeMatchText(s) {
-  return (s || "")
-    .toLowerCase()
-    .replace(/[^a-z0-9\s]/g, "")
-    .replace(/\s+/g, " ")
-    .trim();
-}
-
-function buildWeightedTimings(sentences, totalDuration) {
-  if (!sentences.length || !totalDuration || !isFinite(totalDuration)) return [];
-  const weights = sentences.map((s) => {
-    const commas = (s.text.match(/[,;:—-]/g) || []).length;
-    return Math.max(8, s.text.length + commas * 7 + 14);
-  });
-  const sum = weights.reduce((a, b) => a + b, 0);
-  let cursor = 0;
-  return sentences.map((s, idx) => {
-    const dur = (weights[idx] / sum) * totalDuration;
-    const start = Number(cursor.toFixed(3));
-    cursor += dur;
-    const end = Number(cursor.toFixed(3));
-    return { id: idx, start, end };
-  });
-}
-
 const WORD_TOKEN_RX = /([A-Za-z0-9]+(?:[-'’][A-Za-z0-9]+)*)/g;
 
 function normalizeWordKey(w) {
@@ -87,7 +75,6 @@ function alignWordTimings(flatWords, edgeWords) {
     const key = normalizeWordKey(flatWords[i].text);
     if (!key) continue;
 
-    // Search forward in a small window for exact or prefix match
     let matchedIdx = -1;
     const limit = Math.min(edgeWords.length, cursor + 8);
     for (let j = cursor; j < limit; j++) {
@@ -113,7 +100,6 @@ function alignWordTimings(flatWords, edgeWords) {
     }
   }
 
-  // Fill any unaligned gaps smoothly by interpolating between neighboring matched words
   for (let i = 0; i < aligned.length; i++) {
     if (aligned[i]) continue;
     let prev = i - 1;
@@ -155,6 +141,22 @@ function buildWeightedWordTimings(flatWords, totalDuration) {
   });
 }
 
+function buildWeightedTimings(sentences, totalDuration) {
+  if (!sentences.length || !totalDuration || !isFinite(totalDuration)) return [];
+  const weights = sentences.map((s) => {
+    const commas = (s.text.match(/[,;:—-]/g) || []).length;
+    return Math.max(8, s.text.length + commas * 7 + 14);
+  });
+  const sum = weights.reduce((a, b) => a + b, 0);
+  let cursor = 0;
+  return sentences.map((s, idx) => {
+    const dur = (weights[idx] / sum) * totalDuration;
+    const start = Number(cursor.toFixed(3));
+    cursor += dur;
+    return { id: idx, start, end: Number(cursor.toFixed(3)) };
+  });
+}
+
 function findActiveWordIndex(alignedWords, t) {
   if (!alignedWords.length) return -1;
   let lo = 0;
@@ -182,7 +184,6 @@ function findActiveWordIndex(alignedWords, t) {
     best < alignedWords.length - 1 && alignedWords[best + 1]
       ? alignedWords[best + 1].start
       : bw.end + 0.45;
-  // Keep word lit through tiny micro-pauses (<0.45s) between consecutive words
   if (t <= Math.min(bw.end + 0.45, nextStart)) return best;
   return -1;
 }
@@ -201,10 +202,36 @@ function matchesTargetWord(transcript, targetWord) {
   const hay = (transcript || "").toLowerCase();
   const needle = targetWord.toLowerCase().trim();
   if (!needle) return false;
-  // Match exact word or common plural / -ed / -ing inflections
   const root = needle.endsWith("e") && needle.length > 3 ? needle.slice(0, -1) : needle;
-  const rx = new RegExp(`\\b(${escapeRegExp(needle)}|${escapeRegExp(root)}(?:s|es|ed|ing|d)?)\\b`, "i");
+  const rx = new RegExp(
+    `\\b(${escapeRegExp(needle)}|${escapeRegExp(root)}(?:s|es|ed|ing|d)?)\\b`,
+    "i"
+  );
   return rx.test(hay);
+}
+
+async function fetchArabicQuick(text, cacheMap) {
+  const clean = (text || "").trim();
+  if (!clean) return "";
+  if (cacheMap.has(clean)) return cacheMap.get(clean);
+  try {
+    const url = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=en&tl=ar&dt=t&q=${encodeURIComponent(
+      clean
+    )}`;
+    const res = await fetch(url);
+    if (res.ok) {
+      const data = await res.json();
+      const ar = (data?.[0] || [])
+        .map((seg) => seg?.[0] || "")
+        .join("")
+        .trim();
+      if (ar) {
+        cacheMap.set(clean, ar);
+        return ar;
+      }
+    }
+  } catch {}
+  return "";
 }
 
 export function ReadToSpeakUnit({
@@ -216,61 +243,95 @@ export function ReadToSpeakUnit({
 }) {
   const theme = unit.theme;
   const [activeStep, setActiveStep] = useState("01");
-  const [hidePassage, setHidePassage] = useState(false);
+  const [hidePassage, setHidePassage] = useState(true);
 
-  // Real studio neural MP3 player state (with synced sentence timings & repeat loops)
+  // Per-unit stage repetition tracking (Listen 3x, Shadow 3x, Read 5x)
+  const [stepReps, setStepReps] = useState(() => {
+    const all = readAllStepReps();
+    return all[unit.id] || { listen: 0, shadow: 0, read: 0 };
+  });
+
+  useEffect(() => {
+    const all = readAllStepReps();
+    setStepReps(all[unit.id] || { listen: 0, shadow: 0, read: 0 });
+    setActiveStep("01");
+    setHidePassage(true);
+  }, [unit.id]);
+
+  const bumpStepRep = (stepKey, maxReq) => {
+    setStepReps((prev) => {
+      const nextVal = Math.min(maxReq, (prev[stepKey] || 0) + 1);
+      const updated = { ...prev, [stepKey]: nextVal };
+      try {
+        const all = readAllStepReps();
+        all[unit.id] = updated;
+        localStorage.setItem(STEP_STORAGE_KEY, JSON.stringify(all));
+      } catch {}
+      if (nextVal >= maxReq) soundEngine.playSuccess();
+      else soundEngine.playCheck(nextVal);
+      return updated;
+    });
+  };
+
+  // Real studio neural MP3 player state
   const sentences = useMemo(() => splitSentences(unit.paragraphs), [unit.paragraphs]);
   const [isPlaying, setIsPlaying] = useState(false);
   const [activeSentIdx, setActiveSentIdx] = useState(-1);
   const [activeWordIdx, setActiveWordIdx] = useState(-1);
   const [speed, setSpeed] = useState(1);
-  const [repeatTarget, setRepeatTarget] = useState(3);
-  const [currentRep, setCurrentRep] = useState(1);
   const [sentTimings, setSentTimings] = useState([]);
   const [rawWordTimings, setRawWordTimings] = useState([]);
   const [audioTime, setAudioTime] = useState(0);
   const [audioDuration, setAudioDuration] = useState(0);
   const [audioLoading, setAudioLoading] = useState(false);
+  const [speakingKey, setSpeakingKey] = useState(null);
 
-  // Vocabulary filters & inline tooltip + highlight-to-translate popover
-  const [posFilter, setPosFilter] = useState("all");
-  const [revealedAr, setRevealedAr] = useState(() => new Set());
-  const [selectedWordInfo, setSelectedWordInfo] = useState(null);
-  const [selPopup, setSelPopup] = useState(null); // { text, ar, loading, x, y }
-  const passageBoxRef = useRef(null);
+  // Facebook-style threaded inline translations (zero mouse-drag popover!)
+  const [expandedSentIds, setExpandedSentIds] = useState(() => new Set());
+  const [showAllAr, setShowAllAr] = useState(false);
+  const [expandedWord, setExpandedWord] = useState(null); // { sentId, wordId, word, ar, enDef, example, pos, loading }
   const translateCacheRef = useRef(new Map());
 
-  // Speaking Prompts live mic state
+  // Step 04 Word Grid filters
+  const [posFilter, setPosFilter] = useState("all");
+
+  // Step 05 Speaking Prompts state
+  const [openHints, setOpenHints] = useState(() => new Set());
+  const [promptArMap, setPromptArMap] = useState({});
   const [activePromptIdx, setActivePromptIdx] = useState(null);
   const [promptTranscripts, setPromptTranscripts] = useState({});
   const [promptMatchedWords, setPromptMatchedWords] = useState({});
+  const [promptEndedFlags, setPromptEndedFlags] = useState({});
   const [micError, setMicError] = useState("");
 
   const audioRef = useRef(null);
   const sentAudioRef = useRef(null);
   const singleStopAtRef = useRef(null);
-  const repeatTargetRef = useRef(repeatTarget);
-  const currentRepRef = useRef(currentRep);
   const sentTimingsRef = useRef([]);
   const alignedWordsRef = useRef([]);
   const activeWordIdxRef = useRef(-1);
+  const activeStepRef = useRef(activeStep);
   const recRef = useRef(null);
-  const vocabSectionRef = useRef(null);
-  const speakSectionRef = useRef(null);
-
-  useEffect(() => {
-    repeatTargetRef.current = repeatTarget;
-  }, [repeatTarget]);
-
-  useEffect(() => {
-    currentRepRef.current = currentRep;
-  }, [currentRep]);
 
   useEffect(() => {
     sentTimingsRef.current = sentTimings;
   }, [sentTimings]);
 
-  // Load studio neural MP3 (static for first 30 units, cached /api/tts for all 700 units)
+  useEffect(() => {
+    activeStepRef.current = activeStep;
+  }, [activeStep]);
+
+  const speakWithIndicator = (key, text, rate = speed) => {
+    if (!text) return;
+    stopAudio();
+    setSpeakingKey(key);
+    soundEngine.speakText(text, {
+      rate,
+      onEnd: () => setSpeakingKey((cur) => (cur === key ? null : cur)),
+    });
+  };
+
+  // Load studio neural MP3 + exact WordBoundary & SentenceBoundary timings
   useEffect(() => {
     let alive = true;
     let el = null;
@@ -286,7 +347,6 @@ export function ReadToSpeakUnit({
       } else {
         setSentTimings([]);
         setRawWordTimings([]);
-        // Fetch exact millisecond SentenceBoundary + WordBoundary timings for /api/tts units
         fetch(
           `/api/tts?level=${encodeURIComponent(unit.level)}&id=${encodeURIComponent(
             unit.id
@@ -323,7 +383,6 @@ export function ReadToSpeakUnit({
         const dur = el.duration || 0;
         setAudioDuration(dur);
         setAudioLoading(false);
-        // Fallback weighted timings only if exact timings haven't arrived yet
         if (dur > 0 && sentTimingsRef.current.length === 0) {
           setSentTimings(buildWeightedTimings(sentences, dur));
         }
@@ -342,7 +401,6 @@ export function ReadToSpeakUnit({
         const t = el.currentTime;
         setAudioTime(t);
 
-        // If playing a single clicked sentence, stop cleanly at its end
         if (singleStopAtRef.current !== null && t >= singleStopAtRef.current) {
           singleStopAtRef.current = null;
           el.pause();
@@ -371,22 +429,19 @@ export function ReadToSpeakUnit({
 
       const onEnded = () => {
         if (!alive) return;
+        const wasSingle = singleStopAtRef.current !== null;
         singleStopAtRef.current = null;
-        if (currentRepRef.current < repeatTargetRef.current) {
-          const nextRep = currentRepRef.current + 1;
-          setCurrentRep(nextRep);
-          currentRepRef.current = nextRep;
-          setTimeout(() => {
-            if (!alive || !audioRef.current) return;
-            audioRef.current.currentTime = 0;
-            audioRef.current.play().catch(() => {});
-          }, 450);
-        } else {
-          setIsPlaying(false);
-          setActiveSentIdx(-1);
-          setActiveWordIdx(-1);
-          activeWordIdxRef.current = -1;
-          soundEngine.playSuccess();
+        setIsPlaying(false);
+        setActiveSentIdx(-1);
+        setActiveWordIdx(-1);
+        activeWordIdxRef.current = -1;
+
+        // Auto-count full playthrough toward the active step's goal!
+        if (!wasSingle) {
+          const step = activeStepRef.current;
+          if (step === "01") bumpStepRep("listen", 3);
+          else if (step === "02") bumpStepRep("shadow", 3);
+          else if (step === "03") bumpStepRep("read", 5);
         }
       };
 
@@ -418,11 +473,12 @@ export function ReadToSpeakUnit({
       setActiveWordIdx(-1);
       activeWordIdxRef.current = -1;
       stopMic();
+      soundEngine.stopVoice();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [unit.id]);
 
-  // Smooth 60fps word-by-word karaoke tracking using requestAnimationFrame
+  // Smooth 60fps word-by-word karaoke tracking
   useEffect(() => {
     if (!isPlaying) return;
     let rafId = 0;
@@ -430,8 +486,7 @@ export function ReadToSpeakUnit({
     const tick = () => {
       const el = audioRef.current;
       if (el && !el.paused) {
-        const t = el.currentTime;
-        const wIdx = findActiveWordIndex(alignedWordsRef.current, t);
+        const wIdx = findActiveWordIndex(alignedWordsRef.current, el.currentTime);
         if (wIdx !== activeWordIdxRef.current) {
           activeWordIdxRef.current = wIdx;
           setActiveWordIdx(wIdx);
@@ -446,9 +501,7 @@ export function ReadToSpeakUnit({
 
   const stopAudio = () => {
     singleStopAtRef.current = null;
-    if (audioRef.current) {
-      audioRef.current.pause();
-    }
+    if (audioRef.current) audioRef.current.pause();
     if (sentAudioRef.current) {
       sentAudioRef.current.pause();
       sentAudioRef.current = null;
@@ -473,6 +526,8 @@ export function ReadToSpeakUnit({
   const playFullAudio = (restart = false, overrideSpeed = speed) => {
     const el = audioRef.current;
     if (!el) return;
+    soundEngine.stopVoice();
+    setSpeakingKey(null);
     if (sentAudioRef.current) {
       sentAudioRef.current.pause();
       sentAudioRef.current = null;
@@ -481,8 +536,6 @@ export function ReadToSpeakUnit({
     el.playbackRate = overrideSpeed;
     if (restart || el.ended || (el.duration && el.currentTime >= el.duration - 0.1)) {
       el.currentTime = 0;
-      setCurrentRep(1);
-      currentRepRef.current = 1;
     }
     if (el.readyState < 3) setAudioLoading(true);
     el.play()
@@ -496,6 +549,8 @@ export function ReadToSpeakUnit({
   const playSingleSentence = (sentIdx) => {
     const el = audioRef.current;
     const timing = sentTimings[sentIdx];
+    soundEngine.stopVoice();
+    setSpeakingKey(`sent-${sentIdx}`);
     if (el && timing) {
       if (sentAudioRef.current) {
         sentAudioRef.current.pause();
@@ -506,32 +561,18 @@ export function ReadToSpeakUnit({
       el.currentTime = Math.max(0, timing.start);
       setActiveSentIdx(sentIdx);
       el.play()
-        .then(() => setIsPlaying(true))
-        .catch(() => {});
+        .then(() => {
+          setIsPlaying(true);
+          setTimeout(() => setSpeakingKey((c) => (c === `sent-${sentIdx}` ? null : c)), 1200);
+        })
+        .catch(() => setSpeakingKey(null));
       return;
     }
 
-    // Play individual sentence via studio neural /api/tts
     const text = sentences[sentIdx]?.text || "";
     if (!text) return;
     stopAudio();
-    const sEl = new Audio(`/api/tts?text=${encodeURIComponent(text)}`);
-    sEl.playbackRate = speed;
-    sentAudioRef.current = sEl;
-    setActiveSentIdx(sentIdx);
-    sEl.onended = () => {
-      setIsPlaying(false);
-      setActiveSentIdx(-1);
-    };
-    sEl.onerror = () => {
-      setIsPlaying(false);
-      setActiveSentIdx(-1);
-      soundEngine.speakFallback(text, { rate: speed });
-    };
-    sEl
-      .play()
-      .then(() => setIsPlaying(true))
-      .catch(() => soundEngine.speakFallback(text, { rate: speed }));
+    speakWithIndicator(`sent-${sentIdx}`, text, speed);
   };
 
   const formatTime = (secs) => {
@@ -541,25 +582,19 @@ export function ReadToSpeakUnit({
     return `${m}:${String(s).padStart(2, "0")}`;
   };
 
-  const handleStepClick = (stepNum) => {
+  const handleSelectStep = (stepNum) => {
+    if (stepNum === activeStep) return;
+    soundEngine.playDialToggle(true);
     setActiveStep(stepNum);
-    if (stepNum === "01") {
-      setHidePassage(true);
-      setRepeatTarget(3);
-    } else if (stepNum === "02") {
-      setHidePassage(false);
-      setRepeatTarget(3);
-    } else if (stepNum === "03") {
-      setHidePassage(false);
-      setRepeatTarget(1);
-    } else if (stepNum === "04") {
-      vocabSectionRef.current?.scrollIntoView({ behavior: "smooth" });
-    } else if (stepNum === "05") {
-      speakSectionRef.current?.scrollIntoView({ behavior: "smooth" });
-    }
+    setExpandedWord(null);
+    if (stepNum === "01") setHidePassage(true);
+    else setHidePassage(false);
+    if (stepNum === "04" || stepNum === "05") stopAudio();
+    if (stepNum !== "05") stopMic();
+    window.scrollTo({ top: 0, behavior: "smooth" });
   };
 
-  // Highlight target vocabulary inside a sentence
+  // Tokenize words for 60fps karaoke + tap-to-reply Facebook-style translation
   const vocabRegex = useMemo(() => {
     const words = [...unit.vocabulary]
       .sort((a, b) => b.word.length - a.word.length)
@@ -574,13 +609,11 @@ export function ReadToSpeakUnit({
     return m;
   }, [unit.vocabulary]);
 
-  // Pre-tokenize every sentence into word-level tokens + vocab metadata for 60fps karaoke tracking
   const { sentenceTokens, flatWords } = useMemo(() => {
     const bySent = {};
     const allWords = [];
 
     sentences.forEach((s) => {
-      // Find target vocabulary character ranges inside this sentence
       const vocabRanges = [];
       if (vocabRegex) {
         const rx = new RegExp(vocabRegex.source, "gi");
@@ -627,7 +660,6 @@ export function ReadToSpeakUnit({
     return { sentenceTokens: bySent, flatWords: allWords };
   }, [sentences, vocabRegex, vocabByLower]);
 
-  // Align exact Edge TTS word timings (or weighted fallback while loading)
   const alignedWords = useMemo(() => {
     if (rawWordTimings.length > 0) {
       return alignWordTimings(flatWords, rawWordTimings);
@@ -642,113 +674,79 @@ export function ReadToSpeakUnit({
     alignedWordsRef.current = alignedWords;
   }, [alignedWords]);
 
-  const handlePassageSelection = async () => {
-    const sel = window.getSelection();
-    if (!sel || sel.isCollapsed) return;
-    const text = sel.toString().replace(/\s+/g, " ").trim();
-    if (text.length < 2 || text.length > 420) return;
+  const toggleSentenceThread = (sentId) => {
+    soundEngine.playCheck(1);
+    setExpandedSentIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(sentId)) next.delete(sentId);
+      else next.add(sentId);
+      return next;
+    });
+  };
 
-    const box = passageBoxRef.current;
-    if (!box) return;
-    const range = sel.getRangeAt(0);
-    if (!box.contains(range.commonAncestorContainer)) return;
+  const handleToggleAllThreads = () => {
+    soundEngine.playDialToggle(!showAllAr);
+    if (showAllAr) {
+      setShowAllAr(false);
+      setExpandedSentIds(new Set());
+    } else {
+      setShowAllAr(true);
+      setExpandedSentIds(new Set(sentences.map((s) => s.id)));
+    }
+  };
 
-    const rect = range.getBoundingClientRect();
-    const boxRect = box.getBoundingClientRect();
-    const x = Math.max(
-      140,
-      Math.min(boxRect.width - 140, rect.left - boxRect.left + rect.width / 2)
-    );
-    const y = Math.max(8, rect.top - boxRect.top - 10);
+  const handleWordTap = async (sentId, tok) => {
+    // Toggle off if tapping the same word again
+    if (expandedWord && expandedWord.wordId === tok.wordId) {
+      setExpandedWord(null);
+      return;
+    }
+    soundEngine.playCheck(2);
 
-    // 1. Check local vocabulary dictionary first for 0ms instant match
-    const lower = text.toLowerCase().replace(/^[^a-z]+|[^a-z]+$/gi, "");
-    const localVocab = vocabByLower.get(lower);
-    if (localVocab) {
-      setSelPopup({
-        text,
-        ar: localVocab.meaningAr,
-        enDef: localVocab.meaningEn,
-        contextual: true,
+    if (tok.vocabObj) {
+      setExpandedWord({
+        sentId,
+        wordId: tok.wordId,
+        word: tok.vocabObj.word,
+        surface: tok.text,
+        pos: tok.vocabObj.pos,
+        ar: tok.vocabObj.meaningAr,
+        enDef: tok.vocabObj.meaningEn,
+        example: tok.vocabObj.example,
         loading: false,
-        x,
-        y,
       });
       return;
     }
 
-    // 2. Check authored natural contextual Arabic sentence translations (0ms, non-literal!)
-    if (Array.isArray(unit.sentencesAr) && unit.sentencesAr.length > 0) {
-      const normSel = normalizeMatchText(text);
-      if (normSel.length >= 12) {
-        const matchedAr = [];
-        for (const s of sentences) {
-          const arLine = unit.sentencesAr[s.id];
-          if (!arLine) continue;
-          const normSent = normalizeMatchText(s.text);
-          if (!normSent) continue;
-          // Exact match, selection spans multiple sentences, or selection covers >= 60% of a sentence
-          if (
-            normSel === normSent ||
-            normSel.includes(normSent) ||
-            (normSent.includes(normSel) && normSel.length / normSent.length >= 0.6)
-          ) {
-            matchedAr.push(arLine);
-          }
-        }
-        if (matchedAr.length > 0) {
-          setSelPopup({
-            text,
-            ar: matchedAr.join(" "),
-            contextual: true,
-            loading: false,
-            x,
-            y,
-          });
-          return;
-        }
-      }
-    }
-
-    // 3. Check in-memory cache
-    const cached = translateCacheRef.current.get(text);
+    const clean = tok.text.trim();
+    const cached = translateCacheRef.current.get(clean.toLowerCase());
     if (cached) {
-      setSelPopup({ text, ar: cached, loading: false, x, y });
+      setExpandedWord({
+        sentId,
+        wordId: tok.wordId,
+        word: clean,
+        surface: clean,
+        ar: cached,
+        loading: false,
+      });
       return;
     }
 
-    setSelPopup({ text, ar: "", loading: true, x, y });
-    try {
-      const url = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=en&tl=ar&dt=t&q=${encodeURIComponent(
-        text
-      )}`;
-      const res = await fetch(url);
-      if (res.ok) {
-        const data = await res.json();
-        const ar = (data?.[0] || [])
-          .map((seg) => seg?.[0] || "")
-          .join("")
-          .trim();
-        if (ar) {
-          translateCacheRef.current.set(text, ar);
-          setSelPopup((prev) =>
-            prev && prev.text === text ? { ...prev, ar, loading: false } : prev
-          );
-          return;
-        }
-      }
-      setSelPopup((prev) =>
-        prev && prev.text === text
-          ? { ...prev, ar: "تعذّرت الترجمة اللحظية — جرّب تاني.", loading: false }
-          : prev
-      );
-    } catch {
-      setSelPopup((prev) =>
-        prev && prev.text === text
-          ? { ...prev, ar: "تأكد من الاتصال بالإنترنت للترجمة.", loading: false }
-          : prev
-      );
-    }
+    setExpandedWord({
+      sentId,
+      wordId: tok.wordId,
+      word: clean,
+      surface: clean,
+      ar: "",
+      loading: true,
+    });
+    const ar = await fetchArabicQuick(clean, translateCacheRef.current);
+    translateCacheRef.current.set(clean.toLowerCase(), ar);
+    setExpandedWord((cur) =>
+      cur && cur.wordId === tok.wordId
+        ? { ...cur, ar: ar || "اضغط على «ترجمة» لمشاهدة الجملة كاملة", loading: false }
+        : cur
+    );
   };
 
   const renderSentenceWords = (sentId) => {
@@ -759,6 +757,7 @@ export function ReadToSpeakUnit({
       }
 
       const isActiveWord = tok.wordId === activeWordIdx;
+      const isSelected = expandedWord?.wordId === tok.wordId;
       const vObj = tok.vocabObj;
 
       if (vObj) {
@@ -767,23 +766,26 @@ export function ReadToSpeakUnit({
             key={`w-${tok.wordId}`}
             onClick={(e) => {
               e.stopPropagation();
-              setSelectedWordInfo(vObj);
+              handleWordTap(sentId, tok);
             }}
             className={`cursor-pointer rounded-md px-1 font-extrabold underline decoration-2 underline-offset-4 transition-colors duration-75 ${
               isActiveWord
                 ? "bg-[#fde047] text-[#1d1e24] ring-2 ring-[#f59e0b]/45"
+                : isSelected
+                ? "ring-2 ring-offset-1"
                 : "hover:opacity-80"
             }`}
             style={
               isActiveWord
                 ? { textDecorationColor: "#1d1e24" }
                 : {
-                    backgroundColor: `${unit.color}22`,
+                    backgroundColor: isSelected ? `${unit.color}38` : `${unit.color}20`,
                     color: unit.color,
                     textDecorationColor: unit.color,
+                    "--tw-ring-color": unit.color,
                   }
             }
-            title={vObj.meaningEn}
+            title="اضغط لعرض الترجمة والنطق"
           >
             {tok.text}
           </span>
@@ -793,11 +795,17 @@ export function ReadToSpeakUnit({
       return (
         <span
           key={`w-${tok.wordId}`}
-          className={
+          onClick={(e) => {
+            e.stopPropagation();
+            handleWordTap(sentId, tok);
+          }}
+          className={`cursor-pointer rounded-md px-[2px] -mx-[2px] transition-colors duration-75 ${
             isActiveWord
-              ? "rounded-md bg-[#fde047] px-[3px] -mx-[3px] font-semibold text-[#1d1e24] transition-colors duration-75"
-              : "transition-colors duration-75"
-          }
+              ? "bg-[#fde047] font-semibold text-[#1d1e24]"
+              : isSelected
+              ? "bg-[#1d1e24]/12 font-semibold underline decoration-dotted underline-offset-4"
+              : "hover:bg-black/[0.06]"
+          }`}
         >
           {tok.text}
         </span>
@@ -825,15 +833,33 @@ export function ReadToSpeakUnit({
       ? unit.vocabulary
       : unit.vocabulary.filter((v) => v.pos === posFilter);
 
-  // Live continuous mic for Speaking Prompts with AUTOMATIC target word detection!
+  // Speaking Prompts Hint & Mic handlers
+  const toggleHint = async (pIdx, prompt) => {
+    soundEngine.playCheck(1);
+    const willOpen = !openHints.has(pIdx);
+    setOpenHints((prev) => {
+      const next = new Set(prev);
+      if (willOpen) next.add(pIdx);
+      else next.delete(pIdx);
+      return next;
+    });
+    if (willOpen && !promptArMap[pIdx]) {
+      const ar = await fetchArabicQuick(prompt, translateCacheRef.current);
+      if (ar) setPromptArMap((prev) => ({ ...prev, [pIdx]: ar }));
+    }
+  };
+
   const togglePromptMic = (pIdx) => {
     if (activePromptIdx === pIdx) {
       stopMic();
+      setPromptEndedFlags((prev) => ({ ...prev, [pIdx]: true }));
       return;
     }
     stopAudio();
     stopMic();
+    soundEngine.stopVoice();
     setMicError("");
+    setPromptEndedFlags((prev) => ({ ...prev, [pIdx]: false }));
 
     const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
     if (!SR) {
@@ -856,16 +882,12 @@ export function ReadToSpeakUnit({
         let interim = "";
         for (let i = event.resultIndex; i < event.results.length; i++) {
           const t = event.results[i][0].transcript;
-          if (event.results[i].isFinal) {
-            finalAcc += t + " ";
-          } else {
-            interim += t;
-          }
+          if (event.results[i].isFinal) finalAcc += t + " ";
+          else interim += t;
         }
         const combined = (finalAcc + interim).trim();
         setPromptTranscripts((prev) => ({ ...prev, [pIdx]: combined }));
 
-        // Detect any target vocabulary words spoken naturally!
         const found = [];
         unit.vocabulary.forEach((v) => {
           if (matchesTargetWord(combined, v.word)) {
@@ -873,7 +895,7 @@ export function ReadToSpeakUnit({
             if (!creditedInSession.has(v.word)) {
               creditedInSession.add(v.word);
               onIncrementWordMark(`${unit.id}::${v.word}`);
-              soundEngine.playKey(false);
+              soundEngine.playCheck(3);
             }
           }
         });
@@ -889,10 +911,12 @@ export function ReadToSpeakUnit({
           );
         }
         setActivePromptIdx(null);
+        setPromptEndedFlags((prev) => ({ ...prev, [pIdx]: true }));
       };
 
       rec.onend = () => {
         setActivePromptIdx(null);
+        setPromptEndedFlags((prev) => ({ ...prev, [pIdx]: true }));
         recRef.current = null;
       };
 
@@ -903,23 +927,68 @@ export function ReadToSpeakUnit({
     }
   };
 
+  const renderHighlightedTranscript = (text, matchedList) => {
+    if (!text) return null;
+    if (!matchedList?.length) return text;
+    const rx = new RegExp(
+      `\\b(${matchedList.map(escapeRegExp).join("|")})(?:s|es|ed|ing|d)?\\b`,
+      "gi"
+    );
+    const parts = [];
+    let last = 0;
+    let m;
+    while ((m = rx.exec(text)) !== null) {
+      if (m.index > last) parts.push(text.slice(last, m.index));
+      parts.push(
+        <span
+          key={`${m.index}-${m[0]}`}
+          className="rounded bg-emerald-500/25 px-1 font-extrabold text-[#4ade80]"
+        >
+          {m[0]}
+        </span>
+      );
+      last = m.index + m[0].length;
+    }
+    if (last < text.length) parts.push(text.slice(last));
+    return parts;
+  };
+
+  const stepIndex = STEPS.findIndex((s) => s.num === activeStep);
+  const currentStepMeta = STEPS[stepIndex] || STEPS[0];
+  const prevStep = stepIndex > 0 ? STEPS[stepIndex - 1] : null;
+  const nextStep = stepIndex < STEPS.length - 1 ? STEPS[stepIndex + 1] : null;
+
+  const isPassageStep =
+    activeStep === "01" || activeStep === "02" || activeStep === "03";
+  const currentStepDone =
+    currentStepMeta.required > 0
+      ? stepReps[currentStepMeta.key] || 0
+      : 0;
+  const currentStepComplete =
+    currentStepMeta.required > 0 && currentStepDone >= currentStepMeta.required;
+
+  const answeredCount = unit.speakingPrompts.filter(
+    (_, idx) => (promptTranscripts[idx] || "").trim().length > 0
+  ).length;
+
   return (
     <div
       className="min-h-screen text-[#f6f1e9] transition-colors duration-300"
       style={{ backgroundColor: theme.pageBg }}
     >
-      <div className="mx-auto max-w-4xl px-5 py-7 sm:px-8 sm:py-10">
-        {/* Top Navigation + Unit Header */}
-        <header className="flex flex-col gap-5">
-          <div className="flex items-center justify-between gap-4">
+      <div className="mx-auto max-w-4xl px-4 py-6 sm:px-8 sm:py-9">
+        {/* Top Bar */}
+        <header className="flex flex-col gap-4">
+          <div className="flex items-center justify-between gap-3">
             <button
               type="button"
               onClick={() => {
                 stopAudio();
                 stopMic();
+                soundEngine.stopVoice();
                 onBack();
               }}
-              className="inline-flex h-10 items-center gap-2 rounded-xl px-3.5 text-xs font-extrabold text-white transition hover:brightness-110 cursor-pointer"
+              className="inline-flex h-10 cursor-pointer items-center gap-2 rounded-full border border-white/10 px-4 text-xs font-extrabold text-white transition hover:border-white/25 hover:brightness-110"
               style={{ backgroundColor: theme.surfaceBg }}
             >
               <ArrowLeft className="h-4 w-4" />
@@ -928,30 +997,30 @@ export function ReadToSpeakUnit({
 
             <div className="flex items-center gap-2 text-xs font-extrabold">
               <span
-                className="rounded-lg px-2.5 py-1 text-white"
+                className="rounded-full px-3 py-1 text-white"
                 style={{ backgroundColor: unit.color }}
               >
                 {unit.level} · Unit {unit.number}
               </span>
               <span
-                className="rounded-lg px-3 py-1 text-white/85 tabular-nums"
+                className="hidden rounded-full border border-white/10 px-3 py-1 text-white/80 tabular-nums sm:inline-block"
                 style={{ backgroundColor: theme.surfaceBg }}
               >
-                {totalUsesDone} / {totalUsesPossible} uses
+                {totalUsesDone}/{totalUsesPossible} uses
               </span>
             </div>
           </div>
 
-          {/* Unit Banner */}
+          {/* Sleek Compact Unit Banner */}
           <div
-            className="flex flex-wrap items-center justify-between gap-4 rounded-3xl px-6 py-5 text-white"
+            className="flex items-center justify-between gap-4 rounded-[26px] px-6 py-4 text-white sm:py-5"
             style={{ backgroundColor: unit.color }}
           >
-            <div className="text-left">
-              <p className="text-xs font-extrabold uppercase tracking-widest text-white/80">
+            <div className="min-w-0 text-left">
+              <p className="text-[11px] font-extrabold uppercase tracking-widest text-white/80">
                 {unit.topicEn}
               </p>
-              <h1 className="mt-1 text-2xl font-extrabold sm:text-3xl">
+              <h1 className="mt-0.5 text-xl font-extrabold leading-tight sm:text-2xl">
                 {unit.titleEn}
               </h1>
               <p className="font-ar mt-0.5 text-sm font-bold text-white/90" dir="rtl">
@@ -961,663 +1030,1064 @@ export function ReadToSpeakUnit({
             <img
               src={unit.illustration}
               alt={unit.titleEn}
-              className="h-20 w-20 shrink-0 object-contain"
+              className="h-16 w-16 shrink-0 object-contain sm:h-20 sm:w-20"
             />
           </div>
 
-          {/* 5-Step Read to Speak Method Guide Bar */}
-          <div
-            className="grid grid-cols-2 gap-2 rounded-2xl border border-white/10 p-2 sm:grid-cols-5"
+          {/* Sleek Step-by-Step Navigation Bar */}
+          <nav
+            className="grid grid-cols-5 gap-1.5 rounded-2xl border border-white/10 p-1.5"
             style={{ backgroundColor: theme.surfaceBg }}
+            aria-label="Lesson steps"
           >
             {STEPS.map((st) => {
               const isAct = activeStep === st.num;
+              const reps = st.required > 0 ? stepReps[st.key] || 0 : 0;
+              const isDone =
+                st.required > 0
+                  ? reps >= st.required
+                  : st.key === "vocab"
+                  ? activatedCount >= unit.vocabulary.length
+                  : answeredCount >= unit.speakingPrompts.length;
+
               return (
                 <button
                   key={st.num}
                   type="button"
-                  onClick={() => handleStepClick(st.num)}
-                  className="flex cursor-pointer flex-col items-center rounded-xl px-2.5 py-2 text-center transition hover:brightness-110"
-                  style={
-                    isAct
-                      ? { backgroundColor: unit.color, color: "#ffffff" }
-                      : { backgroundColor: theme.pageBg, color: "rgba(255,255,255,0.75)" }
-                  }
+                  onClick={() => handleSelectStep(st.num)}
+                  className="relative z-10 flex cursor-pointer flex-col items-center justify-center rounded-xl px-1.5 py-2.5 text-center transition-colors"
+                  style={{
+                    color: isAct ? "#ffffff" : "rgba(255,255,255,0.65)",
+                  }}
                 >
-                  <span className="text-[10px] font-extrabold tracking-wider opacity-75">
-                    {st.num} · {st.phase}
+                  {isAct && (
+                    <motion.span
+                      layoutId="rts-active-step-pill"
+                      transition={{ type: "spring", stiffness: 460, damping: 34 }}
+                      className="absolute inset-0 -z-10 rounded-xl"
+                      style={{ backgroundColor: unit.color }}
+                    />
+                  )}
+                  <span className="flex items-center gap-1 text-[10px] font-extrabold tracking-wider opacity-85">
+                    <span>{st.num}</span>
+                    {isDone && (
+                      <Check
+                        className={`h-3 w-3 stroke-[3] ${
+                          isAct ? "text-white" : "text-[#4ade80]"
+                        }`}
+                      />
+                    )}
                   </span>
-                  <span className="mt-0.5 text-xs font-extrabold">{st.label}</span>
-                  <span className="font-ar mt-0.5 text-[10px] opacity-85" dir="rtl">
-                    {st.ar}
+                  <span className="mt-0.5 text-[11px] font-extrabold sm:text-xs">
+                    {st.label}
+                  </span>
+                  <span
+                    className="font-ar mt-0.5 hidden text-[10px] font-semibold opacity-85 sm:block"
+                    dir="rtl"
+                  >
+                    {st.required > 0 ? `${reps}/${st.required}` : st.ar}
                   </span>
                 </button>
               );
             })}
-          </div>
+          </nav>
         </header>
 
-        {/* STEP 01-03: AUDIO NOTE PLAYER */}
-        <section
-          className="mt-6 rounded-3xl border border-white/10 p-5"
-          style={{ backgroundColor: theme.surfaceBg }}
-        >
-          <div className="flex flex-wrap items-center justify-between gap-4">
-            <div className="flex items-center gap-3">
-              <button
-                type="button"
-                onClick={() =>
-                  isPlaying ? stopAudio() : playFullAudio(false, speed)
-                }
-                className="flex h-12 w-12 cursor-pointer items-center justify-center rounded-2xl text-white transition hover:brightness-110"
-                style={{ backgroundColor: unit.color }}
-                aria-label={isPlaying ? "Pause audio" : "Play audio"}
+        {/* DEDICATED STEP CONTENT (Switches smoothly per step!) */}
+        <main className="mt-5">
+          <AnimatePresence mode="wait">
+            {/* ==================== STEPS 01, 02, 03: LISTEN / SHADOW / READ ==================== */}
+            {isPassageStep && (
+              <motion.div
+                key={`step-${activeStep}`}
+                initial={{ opacity: 0, y: 12 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: -8 }}
+                transition={{ duration: 0.22 }}
+                className="space-y-5"
               >
-                {isPlaying ? (
-                  <Pause className="h-5 w-5" />
-                ) : (
-                  <Play className="ml-0.5 h-5 w-5" />
-                )}
-              </button>
-              <div>
-                <div className="flex items-center gap-2">
-                  <span className="text-xs font-extrabold uppercase tracking-wider text-white/60">
-                    Audio Note
-                  </span>
-                  <span className="text-[11px] font-bold text-white/55 tabular-nums">
-                    {audioLoading
-                      ? "جاري تحضير الصوت..."
-                      : `${formatTime(audioTime)} / ${formatTime(audioDuration)}`}
-                  </span>
-                  {isPlaying && (
-                    <span
-                      className="rounded-md px-2 py-0.5 text-[11px] font-extrabold text-white"
-                      style={{ backgroundColor: unit.color }}
-                    >
-                      Rep {currentRep} / {repeatTarget}
-                    </span>
-                  )}
-                </div>
-                <p className="font-ar text-xs font-semibold text-white/80" dir="rtl">
-                  {activeStep === "01"
-                    ? "اسمع 3–5 مرات والنص مخفي عشان تلقط الإيقاع."
-                    : activeStep === "02"
-                    ? "قلّد المتحدث في نفس اللحظة (Shadowing)."
-                    : "اضغط على أي جملة في المقال عشان تسمعها لوحدها."}
-                </p>
-              </div>
-            </div>
-
-            {/* Speed & Repeat Loop Controls */}
-            <div className="flex flex-wrap items-center gap-2">
-              <div
-                className="flex items-center gap-1 rounded-xl p-1"
-                style={{ backgroundColor: theme.pageBg }}
-              >
-                {[0.75, 1, 1.25].map((sp) => (
-                  <button
-                    key={sp}
-                    type="button"
-                    onClick={() => {
-                      setSpeed(sp);
-                      if (audioRef.current) audioRef.current.playbackRate = sp;
-                    }}
-                    className="cursor-pointer rounded-lg px-2.5 py-1 text-xs font-extrabold transition"
-                    style={
-                      speed === sp
-                        ? { backgroundColor: unit.color, color: "#ffffff" }
-                        : { color: "rgba(255,255,255,0.65)" }
-                    }
-                  >
-                    {sp}×
-                  </button>
-                ))}
-              </div>
-
-              <div
-                className="flex items-center gap-1 rounded-xl p-1"
-                style={{ backgroundColor: theme.pageBg }}
-                title="Repeat loop"
-              >
-                <Repeat className="ml-1.5 h-3.5 w-3.5 text-white/50" />
-                {[1, 2, 3, 5].map((rep) => (
-                  <button
-                    key={rep}
-                    type="button"
-                    onClick={() => setRepeatTarget(rep)}
-                    className="cursor-pointer rounded-lg px-2 py-1 text-xs font-extrabold transition"
-                    style={
-                      repeatTarget === rep
-                        ? { backgroundColor: unit.color, color: "#ffffff" }
-                        : { color: "rgba(255,255,255,0.65)" }
-                    }
-                  >
-                    {rep}×
-                  </button>
-                ))}
-              </div>
-
-              <button
-                type="button"
-                onClick={() => playFullAudio(true, speed)}
-                title="Restart audio"
-                className="inline-flex h-9 w-9 cursor-pointer items-center justify-center rounded-xl text-white/80 hover:text-white"
-                style={{ backgroundColor: theme.controlBg }}
-              >
-                <RotateCcw className="h-4 w-4" />
-              </button>
-            </div>
-          </div>
-
-          {/* Clickable Audio Progress Scrubber */}
-          <div
-            onClick={(e) => {
-              const el = audioRef.current;
-              if (!el || !audioDuration) return;
-              const rect = e.currentTarget.getBoundingClientRect();
-              const ratio = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
-              el.currentTime = ratio * audioDuration;
-              setAudioTime(el.currentTime);
-            }}
-            className="mt-4 h-2 w-full cursor-pointer overflow-hidden rounded-full"
-            style={{ backgroundColor: theme.pageBg }}
-          >
-            <div
-              className="h-full rounded-full transition-all duration-100"
-              style={{
-                width: `${audioDuration ? Math.min(100, (audioTime / audioDuration) * 100) : 0}%`,
-                backgroundColor: unit.color,
-              }}
-            />
-          </div>
-        </section>
-
-        {/* READING PASSAGE (Warm Cream Editorial Paper) */}
-        <section className="mt-6 overflow-hidden rounded-3xl bg-[#f3ece1] text-[#1d1e24]">
-          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-black/10 px-6 py-4">
-            <div className="flex items-center gap-2">
-              <BookOpen className="h-4 w-4" style={{ color: unit.color }} />
-              <h2 className="text-sm font-extrabold uppercase tracking-wider">
-                Reading Passage
-              </h2>
-            </div>
-
-            <button
-              type="button"
-              onClick={() => setHidePassage((v) => !v)}
-              className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl px-3.5 py-1.5 text-xs font-extrabold text-white transition hover:brightness-110"
-              style={{ backgroundColor: unit.color }}
-            >
-              {hidePassage ? (
-                <>
-                  <Eye className="h-3.5 w-3.5" />
-                  <span>Show Passage</span>
-                </>
-              ) : (
-                <>
-                  <EyeOff className="h-3.5 w-3.5" />
-                  <span>Hide Passage</span>
-                </>
-              )}
-            </button>
-          </div>
-
-          {hidePassage ? (
-            <div className="flex flex-col items-center justify-center gap-3 px-6 py-14 text-center">
-              <Headphones className="h-10 w-10 opacity-40" />
-              <p className="font-ar text-sm font-extrabold text-[#3c3833]" dir="rtl">
-                النص مخفي عشان تدرّب ودنك أولاً (Step 01 · Listen)
-              </p>
-              <p className="text-xs font-semibold text-[#6b645c]">
-                Listen 3–5 times, then click &ldquo;Show Passage&rdquo; to shadow and read aloud.
-              </p>
-            </div>
-          ) : (
-            <div
-              ref={passageBoxRef}
-              onMouseUp={handlePassageSelection}
-              onTouchEnd={handlePassageSelection}
-              className="relative space-y-4 px-6 py-6 text-left text-[17px] leading-[1.85] text-[#1d1e24] sm:px-8 sm:text-[18px]"
-            >
-              {/* Floating Highlight-to-Translate Popover (for ANY selected word or full sentence!) */}
-              {selPopup && (
-                <div
-                  style={{
-                    left: `${selPopup.x}px`,
-                    top: `${selPopup.y}px`,
-                    transform: "translate(-50%, -100%)",
-                    borderColor: unit.color,
-                  }}
-                  className="absolute z-30 w-72 max-w-[90%] rounded-2xl border-2 bg-[#1d1e24] p-3.5 text-[#f6f1e9] shadow-xl sm:w-80"
-                  onMouseUp={(e) => e.stopPropagation()}
+                {/* Stage Goal & Rep Counter Card */}
+                <section
+                  className="rounded-3xl border border-white/10 p-4 sm:p-5"
+                  style={{ backgroundColor: theme.surfaceBg }}
                 >
-                  <div className="flex items-start justify-between gap-2">
-                    <p className="line-clamp-2 text-xs font-bold text-white/75" dir="ltr">
-                      &ldquo;{selPopup.text}&rdquo;
-                    </p>
-                    <div className="flex shrink-0 items-center gap-1">
-                      <button
-                        type="button"
-                        onClick={() =>
-                          soundEngine.speakFallback(selPopup.text, { rate: 0.95 })
-                        }
-                        className="inline-flex h-6 w-6 cursor-pointer items-center justify-center rounded-md bg-white/10 text-white hover:bg-white/20"
-                        title="Listen"
-                      >
-                        <Volume2 className="h-3.5 w-3.5" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setSelPopup(null)}
-                        className="inline-flex h-6 w-6 cursor-pointer items-center justify-center rounded-md bg-white/10 text-xs font-bold text-white/75 hover:text-white"
-                      >
-                        ✕
-                      </button>
-                    </div>
-                  </div>
-
-                  <div className="mt-2 border-t border-white/10 pt-2 text-right" dir="rtl">
-                    {selPopup.loading ? (
-                      <p className="font-ar text-xs font-bold text-white/60">
-                        جاري الترجمة...
-                      </p>
-                    ) : (
-                      <>
-                        {selPopup.contextual && (
-                          <span className="font-ar mb-1 inline-block rounded bg-white/10 px-1.5 py-0.5 text-[10px] font-bold text-white/70">
-                            ترجمة سياقية طبيعية
-                          </span>
-                        )}
-                        <p
-                          className="font-ar text-sm font-extrabold leading-relaxed"
-                          style={{ color: theme.translationBg }}
-                        >
-                          {selPopup.ar}
-                        </p>
-                      </>
-                    )}
-                    {selPopup.enDef && (
-                      <p className="mt-1 text-left text-[11px] font-semibold text-white/65" dir="ltr">
-                        {selPopup.enDef}
-                      </p>
-                    )}
-                  </div>
-                </div>
-              )}
-
-              <p className="font-ar text-right text-xs font-bold text-[#6b645c]" dir="rtl">
-                💡 ظـلّـل (Highlight) أي كلمة أو جملة كاملة بالماوس عشان تظهرلك ترجمتها فوراً
-              </p>
-
-              {unit.paragraphs.map((_, pIdx) => (
-                <p key={pIdx}>
-                  {sentences
-                    .filter((s) => s.pIdx === pIdx)
-                    .map((s) => {
-                      const isActiveSent = s.id === activeSentIdx && activeWordIdx === -1;
-                      return (
-                        <span
-                          key={s.id}
-                          onClick={() => {
-                            const sel = window.getSelection();
-                            if (sel && !sel.isCollapsed) return;
-                            setSelPopup(null);
-                            playSingleSentence(s.id);
-                          }}
-                          className={`cursor-pointer rounded-md px-0.5 transition-colors ${
-                            isActiveSent
-                              ? "bg-yellow-300/60"
-                              : "hover:bg-black/[0.04]"
-                          }`}
-                          title="Click to hear this sentence, or highlight to translate"
-                        >
-                          {renderSentenceWords(s.id)}{" "}
-                        </span>
-                      );
-                    })}
-                </p>
-              ))}
-
-              {/* Quick Inline Definition Popup when clicking a highlighted word */}
-              {selectedWordInfo && (
-                <div
-                  className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-2xl border-2 px-4 py-3 text-sm"
-                  style={{
-                    borderColor: unit.color,
-                    backgroundColor: "#ffffff",
-                  }}
-                >
-                  <div className="flex flex-col gap-1">
-                    <div>
-                      <span
-                        className="font-extrabold"
-                        style={{ color: unit.color }}
-                      >
-                        {selectedWordInfo.word}
-                      </span>{" "}
-                      <span className="text-xs font-bold text-[#6b645c]">
-                        ({selectedWordInfo.pos})
-                      </span>{" "}
-                      — <span className="font-semibold">{selectedWordInfo.meaningEn}</span>
-                    </div>
-                    <p className="font-ar text-right text-sm font-extrabold text-[#1d1e24]" dir="rtl">
-                      {selectedWordInfo.meaningAr}
-                    </p>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => setSelectedWordInfo(null)}
-                    className="cursor-pointer text-xs font-extrabold text-[#6b645c] hover:text-black"
-                  >
-                    ✕
-                  </button>
-                </div>
-              )}
-            </div>
-          )}
-
-          {/* Grammar Focus & Quick Tip Footer */}
-          <div className="grid grid-cols-1 gap-4 border-t border-black/10 bg-[#ebe2d3] px-6 py-5 sm:grid-cols-2 sm:px-8">
-            <div className="text-left">
-              <span
-                className="inline-block rounded-md px-2 py-0.5 text-[11px] font-extrabold uppercase text-white"
-                style={{ backgroundColor: unit.color }}
-              >
-                Grammar Focus
-              </span>
-              <h3 className="mt-2 text-sm font-extrabold">
-                {unit.grammarFocus.title}
-              </h3>
-              <p className="mt-1 text-xs leading-relaxed text-[#4b4640]">
-                {unit.grammarFocus.explanation}
-              </p>
-              <ul className="mt-2 space-y-1 text-xs font-bold text-[#1d1e24]">
-                {unit.grammarFocus.examples.map((ex, i) => (
-                  <li key={i}>• {ex}</li>
-                ))}
-              </ul>
-            </div>
-
-            <div className="flex flex-col justify-center rounded-2xl bg-[#f3ece1] p-4 text-left">
-              <div className="flex items-center gap-1.5 text-xs font-extrabold" style={{ color: unit.color }}>
-                <Lightbulb className="h-4 w-4" />
-                <span>Quick Tip</span>
-              </div>
-              <p className="mt-1.5 text-xs font-semibold leading-relaxed text-[#4b4640]">
-                {unit.quickTip}
-              </p>
-            </div>
-          </div>
-        </section>
-
-        {/* STEP 04: ACTIVE VOCABULARY + SIGNATURE WORD TRACKING GRID (5 USES = ACTIVATED) */}
-        <section
-          ref={vocabSectionRef}
-          className="mt-7 rounded-3xl border border-white/10 p-6"
-          style={{ backgroundColor: theme.surfaceBg }}
-        >
-          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/10 pb-4">
-            <div className="text-left">
-              <h2 className="text-lg font-extrabold text-white">
-                04 · Active Vocabulary &amp; Word Tracking Grid
-              </h2>
-              <p className="font-ar mt-0.5 text-xs font-semibold text-white/70" dir="rtl">
-                استخدم كل كلمة 5 مرات في كلامك (أو بالميكروفون تحت) عشان تتحول لـ Activated ✓
-              </p>
-            </div>
-
-            <div className="flex items-center gap-2">
-              <span className="rounded-xl bg-emerald-500/20 px-3 py-1.5 text-xs font-extrabold text-[#4ade80] tabular-nums">
-                {activatedCount} / {unit.vocabulary.length} Activated
-              </span>
-            </div>
-          </div>
-
-          {/* POS Filter Pills */}
-          <div className="mt-4 flex flex-wrap gap-1.5">
-            {posOptions.map((pos) => (
-              <button
-                key={pos}
-                type="button"
-                onClick={() => setPosFilter(pos)}
-                className="cursor-pointer rounded-xl px-3 py-1 text-xs font-extrabold capitalize transition"
-                style={
-                  posFilter === pos
-                    ? { backgroundColor: unit.color, color: "#ffffff" }
-                    : { backgroundColor: theme.pageBg, color: "rgba(255,255,255,0.7)" }
-                }
-              >
-                {pos}
-              </button>
-            ))}
-          </div>
-
-          {/* Vocabulary + 5-Use Tracking Rows */}
-          <div className="mt-4 flex flex-col gap-3">
-            {filteredVocab.map((v) => {
-              const key = `${unit.id}::${v.word}`;
-              const marks = wordMarks[key] || 0;
-              const isActivated = marks >= 5;
-              const showAr = revealedAr.has(v.word);
-
-              return (
-                <div
-                  key={v.word}
-                  className="flex flex-col justify-between gap-3 rounded-2xl border border-white/10 p-4 sm:flex-row sm:items-center"
-                  style={{
-                    backgroundColor: theme.pageBg,
-                    borderColor: isActivated
-                      ? "rgba(74, 222, 128, 0.45)"
-                      : "rgba(255,255,255,0.08)",
-                  }}
-                >
-                  <div className="min-w-0 flex-1 text-left">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <button
-                        type="button"
-                        onClick={() => soundEngine.speakFallback(v.word, { rate: 0.95 })}
-                        className="inline-flex cursor-pointer items-center gap-1.5 text-base font-extrabold text-white hover:underline"
-                      >
-                        <span>{v.word}</span>
-                        <Volume2 className="h-3.5 w-3.5 opacity-60" />
-                      </button>
-                      <span className="rounded-md bg-white/10 px-2 py-0.5 text-[10px] font-bold text-white/75">
-                        {v.pos}
-                      </span>
-                      {isActivated && (
-                        <span className="rounded-md bg-emerald-500/20 px-2 py-0.5 text-[10px] font-extrabold text-[#4ade80]">
-                          Activated ✓
-                        </span>
-                      )}
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setRevealedAr((prev) => {
-                            const next = new Set(prev);
-                            if (next.has(v.word)) next.delete(v.word);
-                            else next.add(v.word);
-                            return next;
-                          })
-                        }
-                        className="font-ar cursor-pointer rounded-md bg-white/5 px-2 py-0.5 text-[10px] font-bold text-white/60 hover:text-white"
-                        title="Optional Arabic hint"
-                      >
-                        {showAr ? v.meaningAr : "ع"}
-                      </button>
-                    </div>
-                    <p className="mt-1 text-xs font-semibold text-white/80">
-                      {v.meaningEn}
-                    </p>
-                    <p className="mt-0.5 text-xs italic text-white/55">
-                      &ldquo;{v.example}&rdquo;
-                    </p>
-                  </div>
-
-                  {/* 5 Clickable Checkboxes (Signature Word Tracking Grid) */}
-                  <div className="flex shrink-0 items-center gap-2">
-                    <div className="flex items-center gap-1.5">
-                      {[1, 2, 3, 4, 5].map((n) => {
-                        const checked = marks >= n;
-                        return (
-                          <button
-                            key={n}
-                            type="button"
-                            onClick={() => onToggleWordMark(key, n)}
-                            aria-label={`Mark use ${n} of 5 for ${v.word}`}
-                            className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-lg border-2 transition hover:scale-105"
-                            style={
-                              checked
-                                ? {
-                                    backgroundColor: isActivated
-                                      ? "#16a34a"
-                                      : unit.color,
-                                    borderColor: isActivated
-                                      ? "#4ade80"
-                                      : unit.color,
-                                    color: "#ffffff",
-                                  }
-                                : {
-                                    backgroundColor: "transparent",
-                                    borderColor: "rgba(255,255,255,0.22)",
-                                  }
-                            }
-                          >
-                            {checked && <Check className="h-3.5 w-3.5 stroke-[3]" />}
-                          </button>
-                        );
-                      })}
-                    </div>
-                    <span className="w-8 text-right text-xs font-extrabold text-white/70 tabular-nums">
-                      {marks}/5
-                    </span>
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-        </section>
-
-        {/* STEP 05: 4 SPEAKING PROMPTS WITH AUTO-WORD-DETECTION SMART MIC */}
-        <section
-          ref={speakSectionRef}
-          className="mt-7 rounded-3xl border border-white/10 p-6"
-          style={{ backgroundColor: theme.surfaceBg }}
-        >
-          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/10 pb-4">
-            <div className="text-left">
-              <h2 className="text-lg font-extrabold text-white">
-                05 · Speaking Prompts
-              </h2>
-              <p className="font-ar mt-0.5 text-xs font-semibold text-white/70" dir="rtl">
-                جاوب بصوتك عن تجربتك الحقيقية — أي كلمة مستهدفة تنطقها هتتعلم أوتوماتيك في الجدول فوق!
-              </p>
-            </div>
-            <span
-              className="font-ar inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-extrabold text-white"
-              style={{ backgroundColor: unit.color }}
-            >
-              <Sparkles className="h-3.5 w-3.5" />
-              <span>تفعيل تلقائي بالكلام</span>
-            </span>
-          </div>
-
-          {micError && (
-            <p className="font-ar mt-3 text-right text-xs font-bold text-[#f87171]" dir="rtl">
-              {micError}
-            </p>
-          )}
-
-          <div className="mt-5 flex flex-col gap-4">
-            {unit.speakingPrompts.map((prompt, pIdx) => {
-              const isRec = activePromptIdx === pIdx;
-              const transcript = promptTranscripts[pIdx] || "";
-              const matched = promptMatchedWords[pIdx] || [];
-
-              return (
-                <motion.div
-                  key={pIdx}
-                  className="rounded-2xl border border-white/10 p-5 text-left"
-                  style={{
-                    backgroundColor: theme.pageBg,
-                    borderColor: isRec ? "#ef4444" : "rgba(255,255,255,0.08)",
-                  }}
-                >
-                  <div className="flex flex-wrap items-start justify-between gap-3">
-                    <div className="flex items-start gap-3">
-                      <span
-                        className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-xs font-extrabold text-white"
-                        style={{ backgroundColor: unit.color }}
-                      >
-                        {pIdx + 1}
-                      </span>
-                      <p className="text-base font-extrabold leading-snug text-white">
-                        {prompt}
-                      </p>
-                    </div>
-
-                    <div className="flex shrink-0 items-center gap-2">
-                      <button
-                        type="button"
-                        onClick={() => soundEngine.speakFallback(prompt, { rate: 0.96 })}
-                        className="inline-flex h-10 w-10 cursor-pointer items-center justify-center rounded-xl text-white/80 hover:text-white"
-                        style={{ backgroundColor: theme.controlBg }}
-                        title="Hear prompt"
-                      >
-                        <Volume2 className="h-4 w-4" />
-                      </button>
-
-                      <button
-                        type="button"
-                        onClick={() => togglePromptMic(pIdx)}
-                        className={`inline-flex h-10 cursor-pointer items-center gap-2 rounded-xl px-4 text-xs font-extrabold text-white transition hover:brightness-110 ${
-                          isRec ? "animate-pulse ring-2 ring-red-400" : ""
-                        }`}
+                  <div className="flex flex-wrap items-center justify-between gap-4">
+                    <div className="flex items-center gap-3">
+                      <div
+                        className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl text-white"
                         style={{
-                          backgroundColor: isRec ? "#dc2626" : unit.color,
+                          backgroundColor: currentStepComplete ? "#16a34a" : unit.color,
                         }}
                       >
-                        {isRec ? (
+                        {activeStep === "01" ? (
+                          <Headphones className="h-5 w-5" />
+                        ) : activeStep === "02" ? (
+                          <Mic className="h-5 w-5" />
+                        ) : (
+                          <BookOpen className="h-5 w-5" />
+                        )}
+                      </div>
+                      <div className="text-right sm:text-left" dir="auto">
+                        <p className="font-ar text-sm font-extrabold text-white">
+                          {activeStep === "01"
+                            ? "اسمع المقطع 3 مرات والنص مخفي"
+                            : activeStep === "02"
+                            ? "قلّد المتحدث بصوتك 3 مرات (Shadowing)"
+                            : "اقرأ المقال بصوت عالي 5 مرات"}
+                        </p>
+                        <p className="font-ar mt-0.5 text-xs font-semibold text-white/65" dir="rtl">
+                          {activeStep === "01"
+                            ? "ركّز على إيقاع الكلام والوصل بين الكلمات قبل ما تشوف النص."
+                            : activeStep === "02"
+                            ? "تابع الكلمة الصفراء واقرأ ورا الصوت في نفس اللحظة."
+                            : "اقرأ بصوت واضح واضغط على أي جملة أو كلمة لترجمتها السياقية."}
+                        </p>
+                      </div>
+                    </div>
+
+                    {/* Visual Repetition Dots + Quick +1 Counter */}
+                    <div className="flex items-center gap-2.5">
+                      <div className="flex items-center gap-1.5">
+                        {Array.from({ length: currentStepMeta.required }).map((_, i) => {
+                          const filled = i < currentStepDone;
+                          return (
+                            <span
+                              key={i}
+                              className="flex h-7 w-7 items-center justify-center rounded-full border-2 text-[11px] font-extrabold transition"
+                              style={
+                                filled
+                                  ? {
+                                      backgroundColor: currentStepComplete
+                                        ? "#16a34a"
+                                        : unit.color,
+                                      borderColor: currentStepComplete
+                                        ? "#4ade80"
+                                        : unit.color,
+                                      color: "#fff",
+                                    }
+                                  : {
+                                      borderColor: "rgba(255,255,255,0.22)",
+                                      color: "rgba(255,255,255,0.45)",
+                                    }
+                              }
+                            >
+                              {filled ? <Check className="h-3.5 w-3.5 stroke-[3]" /> : i + 1}
+                            </span>
+                          );
+                        })}
+                      </div>
+
+                      {!currentStepComplete && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            bumpStepRep(currentStepMeta.key, currentStepMeta.required)
+                          }
+                          className="font-ar cursor-pointer rounded-full border border-white/15 bg-white/[0.08] px-3 py-1.5 text-[11px] font-extrabold text-white transition hover:bg-white/[0.16]"
+                          title="سجّل مرة مكتملة"
+                        >
+                          +1 تم
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* Clean Audio Player Bar (NO Repeat buttons + ChatGPT-style Speed Dial!) */}
+                  <div className="mt-4 flex flex-col gap-3 rounded-2xl border border-white/10 p-3.5 sm:flex-row sm:items-center" style={{ backgroundColor: theme.pageBg }}>
+                    <div className="flex items-center gap-3">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          isPlaying ? stopAudio() : playFullAudio(false, speed)
+                        }
+                        className="flex h-12 w-12 shrink-0 cursor-pointer items-center justify-center rounded-full text-white transition hover:scale-105 hover:brightness-110"
+                        style={{ backgroundColor: unit.color }}
+                        aria-label={isPlaying ? "Pause audio" : "Play audio"}
+                      >
+                        {isPlaying ? (
+                          <Pause className="h-5 w-5" />
+                        ) : (
+                          <Play className="ml-0.5 h-5 w-5" />
+                        )}
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => playFullAudio(true, speed)}
+                        title="إعادة من الأول"
+                        className="flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-full bg-white/[0.07] text-white/75 transition hover:bg-white/[0.14] hover:text-white"
+                      >
+                        <RotateCcw className="h-4 w-4" />
+                      </button>
+                    </div>
+
+                    {/* Interactive Progress Scrubber */}
+                    <div className="flex flex-1 items-center gap-3">
+                      <span className="w-10 text-right text-[11px] font-bold text-white/60 tabular-nums">
+                        {formatTime(audioTime)}
+                      </span>
+                      <div
+                        onClick={(e) => {
+                          const el = audioRef.current;
+                          if (!el || !audioDuration) return;
+                          const rect = e.currentTarget.getBoundingClientRect();
+                          const ratio = Math.max(
+                            0,
+                            Math.min(1, (e.clientX - rect.left) / rect.width)
+                          );
+                          el.currentTime = ratio * audioDuration;
+                          setAudioTime(el.currentTime);
+                        }}
+                        className="relative h-2.5 flex-1 cursor-pointer rounded-full bg-white/10"
+                      >
+                        <div
+                          className="h-full rounded-full transition-all duration-75"
+                          style={{
+                            width: `${
+                              audioDuration
+                                ? Math.min(100, (audioTime / audioDuration) * 100)
+                                : 0
+                            }%`,
+                            backgroundColor: unit.color,
+                          }}
+                        />
+                      </div>
+                      <span className="w-10 text-[11px] font-bold text-white/50 tabular-nums">
+                        {audioLoading ? "..." : formatTime(audioDuration)}
+                      </span>
+                    </div>
+
+                    {/* Hidden-by-default ChatGPT-Style Interactive Speed Slider */}
+                    <div className="flex justify-end">
+                      <SpeedDialPopover
+                        speed={speed}
+                        onChangeSpeed={(nextSpeed) => {
+                          setSpeed(nextSpeed);
+                          if (audioRef.current) {
+                            audioRef.current.playbackRate = nextSpeed;
+                          }
+                        }}
+                        accentColor={unit.color}
+                      />
+                    </div>
+                  </div>
+                </section>
+
+                {/* READING PASSAGE (Warm Cream Editorial Paper + Facebook-Style Threaded Translations) */}
+                <section className="overflow-hidden rounded-3xl bg-[#f3ece1] text-[#1d1e24]">
+                  <div className="flex flex-wrap items-center justify-between gap-3 border-b border-black/10 px-5 py-4 sm:px-7">
+                    <div className="flex items-center gap-2">
+                      <BookOpen className="h-4 w-4" style={{ color: unit.color }} />
+                      <h2 className="text-xs font-extrabold uppercase tracking-wider sm:text-sm">
+                        Reading Passage
+                      </h2>
+                    </div>
+
+                    <div className="flex items-center gap-2">
+                      {!hidePassage && (
+                        <button
+                          type="button"
+                          onClick={handleToggleAllThreads}
+                          className="font-ar inline-flex cursor-pointer items-center gap-1.5 rounded-full border border-black/10 px-3.5 py-1.5 text-xs font-extrabold transition hover:brightness-95"
+                          style={
+                            showAllAr
+                              ? { backgroundColor: "#1d1e24", color: "#f3ece1" }
+                              : { backgroundColor: "#e6dccb", color: "#1d1e24" }
+                          }
+                        >
+                          <Languages className="h-3.5 w-3.5" />
+                          <span>{showAllAr ? "إخفاء الترجمة" : "ترجمة الكل"}</span>
+                        </button>
+                      )}
+
+                      <button
+                        type="button"
+                        onClick={() => setHidePassage((v) => !v)}
+                        className="inline-flex cursor-pointer items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-extrabold text-white transition hover:brightness-110"
+                        style={{ backgroundColor: unit.color }}
+                      >
+                        {hidePassage ? (
                           <>
-                            <MicOff className="h-4 w-4" />
-                            <span className="font-ar">إيقاف</span>
+                            <Eye className="h-3.5 w-3.5" />
+                            <span className="font-ar">إظهار النص</span>
                           </>
                         ) : (
                           <>
-                            <Mic className="h-4 w-4" />
-                            <span className="font-ar">جاوب بصوتك</span>
+                            <EyeOff className="h-3.5 w-3.5" />
+                            <span className="font-ar">إخفاء النص</span>
                           </>
                         )}
                       </button>
                     </div>
                   </div>
 
-                  {transcript && (
-                    <div className="mt-4 rounded-xl bg-black/25 p-3.5">
-                      <p className="text-sm font-semibold leading-relaxed text-white/90">
-                        &ldquo;{transcript}&rdquo;
+                  {hidePassage ? (
+                    <div className="flex flex-col items-center justify-center gap-3 px-6 py-16 text-center">
+                      <div
+                        className="flex h-16 w-16 items-center justify-center rounded-full"
+                        style={{ backgroundColor: `${unit.color}18`, color: unit.color }}
+                      >
+                        <Headphones className="h-8 w-8" />
+                      </div>
+                      <p className="font-ar text-base font-extrabold text-[#1d1e24]" dir="rtl">
+                        النص مخفي لتدريب الأذن أولاً
                       </p>
-                      {matched.length > 0 && (
-                        <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
-                          <span className="font-ar text-[11px] font-extrabold text-[#4ade80]">
-                            كلمات اتفعّلت تلقائياً (+1):
-                          </span>
-                          {matched.map((w) => (
-                            <span
-                              key={w}
-                              className="rounded-md bg-emerald-500/20 px-2 py-0.5 text-xs font-extrabold text-[#4ade80]"
-                            >
-                              {w} ✓
-                            </span>
-                          ))}
+                      <p className="font-ar max-w-sm text-xs font-semibold leading-relaxed text-[#6b645c]" dir="rtl">
+                        شغّل الصوت من فوق واسمع 3 مرات عشان ودنك تلقط النطق والإيقاع الطبيعي قبل ما تشوف الكلمات.
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() => setHidePassage(false)}
+                        className="font-ar mt-2 cursor-pointer rounded-full border border-black/15 px-4 py-1.5 text-xs font-bold text-[#3c3833] transition hover:bg-black/5"
+                      >
+                        عايز أشوف النص دلوقتي
+                      </button>
+                    </div>
+                  ) : (
+                    <div className="space-y-4 px-5 py-6 text-left sm:px-8">
+                      <p className="font-ar text-right text-xs font-bold text-[#6b645c]" dir="rtl">
+                        اضغط على أي <span className="underline">كلمة</span> لعرض معناها ونطقها، أو أيقونة الترجمة بجانب الجملة لعرض الترجمة السياقية متصلة تحتها
+                      </p>
+
+                      {unit.paragraphs.map((_, pIdx) => (
+                        <div key={pIdx} className="space-y-3">
+                          {sentences
+                            .filter((s) => s.pIdx === pIdx)
+                            .map((s) => {
+                              const isActiveSent =
+                                s.id === activeSentIdx && activeWordIdx === -1;
+                              const isSentOpen = expandedSentIds.has(s.id);
+                              const sentAr = unit.sentencesAr?.[s.id] || "";
+                              const hasWordReply =
+                                expandedWord && expandedWord.sentId === s.id;
+                              const isSentSpeaking = speakingKey === `sent-${s.id}`;
+
+                              return (
+                                <div key={s.id} className="relative">
+                                  {/* Parent Sentence Line */}
+                                  <div
+                                    className={`group flex items-start justify-between gap-2.5 rounded-2xl px-3 py-2 transition-colors ${
+                                      isActiveSent
+                                        ? "bg-yellow-300/55"
+                                        : isSentOpen || hasWordReply
+                                        ? "bg-[#e9dfce]/85"
+                                        : "hover:bg-black/[0.03]"
+                                    }`}
+                                  >
+                                    <p className="flex-1 text-[17px] leading-[1.85] text-[#1d1e24] sm:text-[18px]">
+                                      {renderSentenceWords(s.id)}
+                                    </p>
+
+                                    {/* Discreet Inline Sentence Actions */}
+                                    <div className="mt-1 flex shrink-0 items-center gap-1 opacity-75 transition-opacity group-hover:opacity-100">
+                                      <button
+                                        type="button"
+                                        onClick={() => playSingleSentence(s.id)}
+                                        title="اسمع الجملة"
+                                        className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-full transition hover:bg-black/10"
+                                        style={
+                                          isSentSpeaking
+                                            ? { backgroundColor: unit.color, color: "#fff" }
+                                            : { color: "#4b4640" }
+                                        }
+                                      >
+                                        <Volume2 className="h-3.5 w-3.5" />
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() => toggleSentenceThread(s.id)}
+                                        title={isSentOpen ? "إخفاء الترجمة" : "ترجمة الجملة"}
+                                        className="flex h-7 cursor-pointer items-center gap-1 rounded-full px-2 text-[11px] font-extrabold transition"
+                                        style={
+                                          isSentOpen
+                                            ? { backgroundColor: unit.color, color: "#fff" }
+                                            : {
+                                                backgroundColor: "rgba(29,30,36,0.08)",
+                                                color: "#3c3833",
+                                              }
+                                        }
+                                      >
+                                        <MessageCircle className="h-3 w-3" />
+                                        <span className="font-ar hidden sm:inline">ع</span>
+                                      </button>
+                                    </div>
+                                  </div>
+
+                                  {/* FACEBOOK-STYLE THREADED REPLIES (Curved vertical connector!) */}
+                                  <AnimatePresence initial={false}>
+                                    {(hasWordReply || isSentOpen) && (
+                                      <motion.div
+                                        initial={{ opacity: 0, height: 0 }}
+                                        animate={{ opacity: 1, height: "auto" }}
+                                        exit={{ opacity: 0, height: 0 }}
+                                        transition={{ duration: 0.18 }}
+                                        className="overflow-hidden"
+                                      >
+                                        <div className="relative ml-5 mt-1 space-y-2 pb-1 pl-5">
+                                          {/* Vertical spine linking parent sentence to nested replies */}
+                                          <span
+                                            aria-hidden="true"
+                                            className="absolute top-0 bottom-5 left-0 w-[2px] rounded-full"
+                                            style={{ backgroundColor: `${unit.color}45` }}
+                                          />
+
+                                          {/* Word-level Nested Reply */}
+                                          {hasWordReply && (
+                                            <div className="relative">
+                                              {/* Curved Facebook-comment elbow */}
+                                              <span
+                                                aria-hidden="true"
+                                                className="absolute -left-5 top-0 h-5 w-4 rounded-bl-xl border-b-2 border-l-2"
+                                                style={{ borderColor: `${unit.color}55` }}
+                                              />
+                                              <div
+                                                className="flex items-start justify-between gap-3 rounded-2xl border bg-white/90 px-4 py-2.5"
+                                                style={{ borderColor: `${unit.color}45` }}
+                                              >
+                                                <div className="flex shrink-0 items-center gap-1.5 pt-0.5">
+                                                  <button
+                                                    type="button"
+                                                    onClick={() =>
+                                                      speakWithIndicator(
+                                                        `word-${expandedWord.wordId}`,
+                                                        expandedWord.word,
+                                                        0.9
+                                                      )
+                                                    }
+                                                    className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-full text-white transition hover:brightness-110"
+                                                    style={{ backgroundColor: unit.color }}
+                                                    title="اسمع نطق الكلمة"
+                                                  >
+                                                    <Volume2 className="h-3.5 w-3.5" />
+                                                  </button>
+                                                  <button
+                                                    type="button"
+                                                    onClick={() => setExpandedWord(null)}
+                                                    className="flex h-6 w-6 cursor-pointer items-center justify-center rounded-full text-xs font-bold text-[#6b645c] hover:bg-black/10"
+                                                  >
+                                                    ✕
+                                                  </button>
+                                                </div>
+
+                                                <div className="min-w-0 flex-1 text-right" dir="rtl">
+                                                  <div className="flex flex-wrap items-center justify-end gap-1.5">
+                                                    {expandedWord.pos && (
+                                                      <span className="rounded bg-black/5 px-1.5 py-0.5 text-[10px] font-bold text-[#6b645c]" dir="ltr">
+                                                        {expandedWord.pos}
+                                                      </span>
+                                                    )}
+                                                    <span
+                                                      className="text-sm font-extrabold"
+                                                      style={{ color: unit.color }}
+                                                      dir="ltr"
+                                                    >
+                                                      {expandedWord.surface || expandedWord.word}
+                                                    </span>
+                                                  </div>
+                                                  {expandedWord.loading ? (
+                                                    <p className="font-ar mt-0.5 text-xs font-semibold text-[#6b645c]">
+                                                      جاري جلب المعنى...
+                                                    </p>
+                                                  ) : (
+                                                    <p className="font-ar mt-0.5 text-sm font-extrabold text-[#1d1e24]">
+                                                      {expandedWord.ar}
+                                                    </p>
+                                                  )}
+                                                  {expandedWord.enDef && (
+                                                    <p className="mt-0.5 text-left text-[11px] font-semibold text-[#5c554d]" dir="ltr">
+                                                      {expandedWord.enDef}
+                                                    </p>
+                                                  )}
+                                                </div>
+                                              </div>
+                                            </div>
+                                          )}
+
+                                          {/* Sentence-level Contextual Arabic Reply */}
+                                          {isSentOpen && sentAr && (
+                                            <div className="relative">
+                                              <span
+                                                aria-hidden="true"
+                                                className="absolute -left-5 top-0 h-5 w-4 rounded-bl-xl border-b-2 border-l-2"
+                                                style={{ borderColor: `${unit.color}55` }}
+                                              />
+                                              <div className="flex items-start justify-between gap-3 rounded-2xl border border-black/8 bg-[#e6dccb]/75 px-4 py-2.5">
+                                                <button
+                                                  type="button"
+                                                  onClick={() => playSingleSentence(s.id)}
+                                                  className="mt-0.5 flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center rounded-full bg-[#1d1e24]/10 text-[#1d1e24] transition hover:bg-[#1d1e24]/20"
+                                                  title="إعادة سماع الجملة"
+                                                >
+                                                  <Volume2 className="h-3.5 w-3.5" />
+                                                </button>
+                                                <div className="flex-1 text-right" dir="rtl">
+                                                  <span className="font-ar mb-0.5 inline-block text-[10px] font-bold text-[#6b645c]">
+                                                    الترجمة السياقية للجملة
+                                                  </span>
+                                                  <p className="font-ar text-[14px] font-extrabold leading-relaxed text-[#1d1e24]">
+                                                    {sentAr}
+                                                  </p>
+                                                </div>
+                                              </div>
+                                            </div>
+                                          )}
+                                        </div>
+                                      </motion.div>
+                                    )}
+                                  </AnimatePresence>
+                                </div>
+                              );
+                            })}
                         </div>
-                      )}
+                      ))}
                     </div>
                   )}
-                </motion.div>
-              );
-            })}
-          </div>
-        </section>
+
+                  {/* Clean Grammar Focus Footer (shown on Step 03 Read) */}
+                  {activeStep === "03" && (
+                    <div className="grid grid-cols-1 gap-4 border-t border-black/10 bg-[#ebe2d3] px-5 py-5 sm:grid-cols-2 sm:px-8">
+                      <div className="text-left">
+                        <span
+                          className="inline-block rounded-full px-2.5 py-0.5 text-[10px] font-extrabold uppercase text-white"
+                          style={{ backgroundColor: unit.color }}
+                        >
+                          Grammar Focus
+                        </span>
+                        <h3 className="mt-2 text-sm font-extrabold">
+                          {unit.grammarFocus.title}
+                        </h3>
+                        <p className="mt-1 text-xs leading-relaxed text-[#4b4640]">
+                          {unit.grammarFocus.explanation}
+                        </p>
+                        <ul className="mt-2 space-y-1 text-xs font-bold text-[#1d1e24]">
+                          {unit.grammarFocus.examples.map((ex, i) => (
+                            <li key={i}>• {ex}</li>
+                          ))}
+                        </ul>
+                      </div>
+
+                      <div className="flex flex-col justify-center rounded-2xl bg-[#f3ece1] p-4 text-left">
+                        <div
+                          className="flex items-center gap-1.5 text-xs font-extrabold"
+                          style={{ color: unit.color }}
+                        >
+                          <Lightbulb className="h-4 w-4" />
+                          <span>Quick Tip</span>
+                        </div>
+                        <p className="mt-1.5 text-xs font-semibold leading-relaxed text-[#4b4640]">
+                          {unit.quickTip}
+                        </p>
+                      </div>
+                    </div>
+                  )}
+                </section>
+              </motion.div>
+            )}
+
+            {/* ==================== STEP 04: DEDICATED ACTIVE VOCABULARY & WORD GRID ==================== */}
+            {activeStep === "04" && (
+              <motion.section
+                key="step-04"
+                initial={{ opacity: 0, y: 12 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: -8 }}
+                transition={{ duration: 0.22 }}
+                className="rounded-3xl border border-white/10 p-5 sm:p-7"
+                style={{ backgroundColor: theme.surfaceBg }}
+              >
+                <div className="flex flex-wrap items-center justify-between gap-4 border-b border-white/10 pb-5">
+                  <div className="min-w-0 flex-1 text-left">
+                    <h2 className="text-xl font-extrabold text-white">
+                      Active Vocabulary
+                    </h2>
+                    <p className="font-ar mt-0.5 text-left text-xs font-semibold text-white/70" dir="rtl">
+                      اسمع كل كلمة ومثالها، والترجمة قدامك دايماً — علّم 5 استخدامات عشان تبقى Activated ✓
+                    </p>
+                  </div>
+
+                  <span className="rounded-full border border-emerald-400/30 bg-emerald-500/15 px-4 py-1.5 text-xs font-extrabold text-[#4ade80] tabular-nums">
+                    {activatedCount} / {unit.vocabulary.length} Activated
+                  </span>
+                </div>
+
+                {/* Refined Sliding POS Filter Track (NO clunky blue blocks!) */}
+                <div className="mt-5 inline-flex max-w-full flex-wrap items-center gap-1 rounded-2xl border border-white/10 bg-black/20 p-1">
+                  {posOptions.map((pos) => {
+                    const active = posFilter === pos;
+                    return (
+                      <button
+                        key={pos}
+                        type="button"
+                        onClick={() => {
+                          soundEngine.playCheck(1);
+                          setPosFilter(pos);
+                        }}
+                        className={`relative z-10 cursor-pointer rounded-xl px-3.5 py-1.5 text-xs font-extrabold capitalize transition-colors ${
+                          active ? "text-[#1d1e24]" : "text-white/65 hover:text-white"
+                        }`}
+                      >
+                        {active && (
+                          <motion.span
+                            layoutId="rts-pos-pill"
+                            transition={{ type: "spring", stiffness: 460, damping: 34 }}
+                            className="absolute inset-0 -z-10 rounded-xl bg-[#f3ece1]"
+                          />
+                        )}
+                        {pos}
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {/* Word Cards — Arabic ALWAYS visible + Working Neural Audio */}
+                <div className="mt-5 flex flex-col gap-3">
+                  {filteredVocab.map((v) => {
+                    const key = `${unit.id}::${v.word}`;
+                    const marks = wordMarks[key] || 0;
+                    const isActivated = marks >= 5;
+                    const isWordPlaying = speakingKey === `vocab-${v.word}`;
+                    const isExPlaying = speakingKey === `ex-${v.word}`;
+
+                    return (
+                      <div
+                        key={v.word}
+                        className="flex flex-col justify-between gap-4 rounded-2xl border p-4 transition-colors sm:flex-row sm:items-center sm:p-5"
+                        style={{
+                          backgroundColor: theme.pageBg,
+                          borderColor: isActivated
+                            ? "rgba(74, 222, 128, 0.45)"
+                            : "rgba(255,255,255,0.08)",
+                        }}
+                      >
+                        <div className="min-w-0 flex-1 text-left">
+                          <div className="flex flex-wrap items-center gap-2.5">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                speakWithIndicator(`vocab-${v.word}`, v.word, 0.92)
+                              }
+                              className="inline-flex cursor-pointer items-center gap-2 rounded-full bg-white/[0.06] py-1 pr-3 pl-1.5 transition hover:bg-white/[0.12]"
+                              title="اسمع نطق الكلمة"
+                            >
+                              <span
+                                className={`flex h-7 w-7 items-center justify-center rounded-full text-white transition ${
+                                  isWordPlaying ? "scale-110 ring-2 ring-white/60" : ""
+                                }`}
+                                style={{ backgroundColor: unit.color }}
+                              >
+                                <Volume2 className="h-3.5 w-3.5" />
+                              </span>
+                              <span className="text-base font-extrabold text-white">
+                                {v.word}
+                              </span>
+                            </button>
+
+                            <span className="rounded-full bg-white/[0.08] px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wide text-white/70">
+                              {v.pos}
+                            </span>
+
+                            {/* ALWAYS-VISIBLE Arabic translation (no eye/ع button!) */}
+                            <span
+                              className="font-ar rounded-full px-2.5 py-0.5 text-xs font-extrabold"
+                              style={{
+                                backgroundColor: `${unit.color}28`,
+                                color: "#f6f1e9",
+                              }}
+                              dir="rtl"
+                            >
+                              {v.meaningAr}
+                            </span>
+
+                            {isActivated && (
+                              <span className="rounded-full bg-emerald-500/20 px-2.5 py-0.5 text-[10px] font-extrabold text-[#4ade80]">
+                                Activated ✓
+                              </span>
+                            )}
+                          </div>
+
+                          <p className="mt-2.5 text-xs font-semibold text-white/80">
+                            {v.meaningEn}
+                          </p>
+
+                          <button
+                            type="button"
+                            onClick={() =>
+                              speakWithIndicator(`ex-${v.word}`, v.example, 0.95)
+                            }
+                            className={`mt-1.5 inline-flex cursor-pointer items-center gap-1.5 text-left text-xs italic transition ${
+                              isExPlaying
+                                ? "text-[#fde047]"
+                                : "text-white/55 hover:text-white/90"
+                            }`}
+                            title="اسمع المثال كامل"
+                          >
+                            <Volume2 className="h-3 w-3 shrink-0 opacity-75" />
+                            <span>&ldquo;{v.example}&rdquo;</span>
+                          </button>
+                        </div>
+
+                        {/* 5-Box Word Tracking Grid */}
+                        <div className="flex shrink-0 items-center justify-between gap-2.5 sm:justify-end">
+                          <div className="flex items-center gap-1.5">
+                            {[1, 2, 3, 4, 5].map((n) => {
+                              const checked = marks >= n;
+                              return (
+                                <button
+                                  key={n}
+                                  type="button"
+                                  onClick={() => {
+                                    onToggleWordMark(key, n);
+                                    if (marks < n && n === 5) soundEngine.playSuccess();
+                                    else soundEngine.playCheck(n);
+                                  }}
+                                  aria-label={`Mark use ${n} of 5 for ${v.word}`}
+                                  className="flex h-8 w-8 cursor-pointer items-center justify-center rounded-xl border-2 transition hover:scale-105"
+                                  style={
+                                    checked
+                                      ? {
+                                          backgroundColor: isActivated
+                                            ? "#16a34a"
+                                            : unit.color,
+                                          borderColor: isActivated
+                                            ? "#4ade80"
+                                            : unit.color,
+                                          color: "#ffffff",
+                                        }
+                                      : {
+                                          backgroundColor: "transparent",
+                                          borderColor: "rgba(255,255,255,0.2)",
+                                        }
+                                  }
+                                >
+                                  {checked && <Check className="h-4 w-4 stroke-[3]" />}
+                                </button>
+                              );
+                            })}
+                          </div>
+                          <span className="w-8 text-right text-xs font-extrabold text-white/70 tabular-nums">
+                            {marks}/5
+                          </span>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </motion.section>
+            )}
+
+            {/* ==================== STEP 05: DEDICATED SPEAKING PROMPTS WITH HINTS & COACHING ==================== */}
+            {activeStep === "05" && (
+              <motion.section
+                key="step-05"
+                initial={{ opacity: 0, y: 12 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: -8 }}
+                transition={{ duration: 0.22 }}
+                className="rounded-3xl border border-white/10 p-5 sm:p-7"
+                style={{ backgroundColor: theme.surfaceBg }}
+              >
+                <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/10 pb-5">
+                  <div className="min-w-0 flex-1 text-left">
+                    <h2 className="text-xl font-extrabold text-white">
+                      Speaking Practice
+                    </h2>
+                    <p className="font-ar mt-0.5 text-left text-xs font-semibold text-white/70" dir="rtl">
+                      اسمع السؤال، ولو احتجت مساعدة افتح «تلميح للإجابة»، وبعدها جاوب بصوتك وشوف تقييمك الفوري.
+                    </p>
+                  </div>
+                  <span className="rounded-full border border-white/10 bg-white/[0.06] px-3.5 py-1.5 text-xs font-extrabold text-white/85 tabular-nums">
+                    {answeredCount} / {unit.speakingPrompts.length} answered
+                  </span>
+                </div>
+
+                {micError && (
+                  <p
+                    className="font-ar mt-4 rounded-xl border border-red-500/30 bg-red-500/10 px-4 py-2 text-right text-xs font-bold text-[#fca5a5]"
+                    dir="rtl"
+                  >
+                    {micError}
+                  </p>
+                )}
+
+                <div className="mt-5 flex flex-col gap-4">
+                  {unit.speakingPrompts.map((prompt, pIdx) => {
+                    const isRec = activePromptIdx === pIdx;
+                    const transcript = promptTranscripts[pIdx] || "";
+                    const matched = promptMatchedWords[pIdx] || [];
+                    const ended = Boolean(promptEndedFlags[pIdx]);
+                    const hintOpen = openHints.has(pIdx);
+                    const hint = buildPromptHint(prompt, unit.vocabulary, pIdx);
+                    const wordCount = transcript
+                      ? transcript.trim().split(/\s+/).filter(Boolean).length
+                      : 0;
+                    const unusedHintWords = hint.suggestedWords.filter(
+                      (sw) => !matched.includes(sw.word)
+                    );
+                    const isPromptPlaying = speakingKey === `prompt-${pIdx}`;
+
+                    return (
+                      <div
+                        key={pIdx}
+                        className="rounded-2xl border p-5 text-left transition-colors"
+                        style={{
+                          backgroundColor: theme.pageBg,
+                          borderColor: isRec
+                            ? "#ef4444"
+                            : "rgba(255,255,255,0.09)",
+                        }}
+                      >
+                        {/* Question Row */}
+                        <div className="flex items-start gap-3">
+                          <span
+                            className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-xs font-extrabold text-white"
+                            style={{ backgroundColor: unit.color }}
+                          >
+                            {pIdx + 1}
+                          </span>
+                          <p className="flex-1 text-base font-extrabold leading-relaxed text-white sm:text-[17px]">
+                            {prompt}
+                          </p>
+                        </div>
+
+                        {/* Clean Controls Row: Hear Question + Hint + Speak Answer */}
+                        <div className="mt-4 flex flex-wrap items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              speakWithIndicator(`prompt-${pIdx}`, prompt, 0.94)
+                            }
+                            className={`inline-flex h-10 cursor-pointer items-center gap-2 rounded-full border border-white/10 px-4 text-xs font-extrabold transition hover:bg-white/[0.12] ${
+                              isPromptPlaying ? "text-white ring-2 ring-white/40" : "text-white/85"
+                            }`}
+                            style={{
+                              backgroundColor: isPromptPlaying
+                                ? unit.color
+                                : "rgba(255,255,255,0.06)",
+                            }}
+                          >
+                            <Volume2 className="h-4 w-4" />
+                            <span className="font-ar">اسمع السؤال</span>
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={() => toggleHint(pIdx, prompt)}
+                            className={`inline-flex h-10 cursor-pointer items-center gap-1.5 rounded-full border px-4 text-xs font-extrabold transition ${
+                              hintOpen
+                                ? "border-[#fde047]/50 bg-[#fde047]/15 text-[#fde047]"
+                                : "border-white/10 bg-white/[0.06] text-white/80 hover:bg-white/[0.12]"
+                            }`}
+                          >
+                            <Lightbulb className="h-4 w-4" />
+                            <span className="font-ar">
+                              {hintOpen ? "إخفاء التلميح" : "تلميح للإجابة"}
+                            </span>
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={() => togglePromptMic(pIdx)}
+                            className={`inline-flex h-10 cursor-pointer items-center gap-2 rounded-full px-5 text-xs font-extrabold text-white transition hover:brightness-110 ${
+                              isRec ? "animate-pulse ring-2 ring-red-400" : ""
+                            }`}
+                            style={{
+                              backgroundColor: isRec ? "#dc2626" : unit.color,
+                            }}
+                          >
+                            {isRec ? (
+                              <>
+                                <MicOff className="h-4 w-4" />
+                                <span className="font-ar">إيقاف التسجيل</span>
+                              </>
+                            ) : (
+                              <>
+                                <Mic className="h-4 w-4" />
+                                <span className="font-ar">جاوب بصوتك</span>
+                              </>
+                            )}
+                          </button>
+                        </div>
+
+                        {/* Expandable Hint Panel (Arabic question meaning + Starter + Target words) */}
+                        <AnimatePresence initial={false}>
+                          {hintOpen && (
+                            <motion.div
+                              initial={{ opacity: 0, height: 0 }}
+                              animate={{ opacity: 1, height: "auto" }}
+                              exit={{ opacity: 0, height: 0 }}
+                              transition={{ duration: 0.2 }}
+                              className="overflow-hidden"
+                            >
+                              <div className="mt-4 space-y-3 rounded-2xl border border-[#fde047]/25 bg-[#fde047]/[0.06] p-4">
+                                {promptArMap[pIdx] && (
+                                  <div className="text-right" dir="rtl">
+                                    <span className="font-ar text-[10px] font-bold text-[#fde047]/80">
+                                      معنى السؤال:
+                                    </span>
+                                    <p className="font-ar text-sm font-extrabold text-white">
+                                      {promptArMap[pIdx]}
+                                    </p>
+                                  </div>
+                                )}
+
+                                <p className="font-ar text-right text-xs font-semibold text-white/80" dir="rtl">
+                                  💡 {hint.tipAr}
+                                </p>
+
+                                <div className="flex items-start justify-between gap-2 rounded-xl bg-black/25 p-3">
+                                  <div className="text-left">
+                                    <span className="text-[10px] font-extrabold uppercase tracking-wider text-white/50">
+                                      Sentence Starter
+                                    </span>
+                                    <p className="mt-0.5 text-sm font-bold italic text-[#f6f1e9]">
+                                      &ldquo;{hint.starter}&rdquo;
+                                    </p>
+                                  </div>
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      speakWithIndicator(
+                                        `starter-${pIdx}`,
+                                        hint.starter.replace(/\.\.\./g, ""),
+                                        0.92
+                                      )
+                                    }
+                                    className="flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-full bg-white/10 text-white hover:bg-white/20"
+                                    title="اسمع بداية الإجابة"
+                                  >
+                                    <Volume2 className="h-3.5 w-3.5" />
+                                  </button>
+                                </div>
+
+                                <div className="flex flex-wrap items-center gap-2" dir="rtl">
+                                  <span className="font-ar text-[11px] font-bold text-white/60">
+                                    كلمات مقترحة تستخدمها:
+                                  </span>
+                                  {hint.suggestedWords.map((sw) => (
+                                    <button
+                                      key={sw.word}
+                                      type="button"
+                                      onClick={() =>
+                                        speakWithIndicator(`sw-${pIdx}-${sw.word}`, sw.word, 0.92)
+                                      }
+                                      className="inline-flex cursor-pointer items-center gap-1.5 rounded-full border border-white/15 bg-black/25 px-3 py-1 text-xs font-bold text-white transition hover:bg-white/10"
+                                    >
+                                      <Volume2 className="h-3 w-3 opacity-70" />
+                                      <span dir="ltr">{sw.word}</span>
+                                      <span className="font-ar text-[10px] text-white/65">
+                                        ({sw.meaningAr})
+                                      </span>
+                                    </button>
+                                  ))}
+                                </div>
+                              </div>
+                            </motion.div>
+                          )}
+                        </AnimatePresence>
+
+                        {/* Live Answer Transcript + Actionable Coaching Feedback */}
+                        {transcript && (
+                          <div className="mt-4 space-y-3 rounded-2xl border border-white/10 bg-black/25 p-4">
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="text-[11px] font-extrabold uppercase tracking-wider text-white/55">
+                                Your Answer ({wordCount} words)
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setPromptTranscripts((prev) => ({ ...prev, [pIdx]: "" }));
+                                  setPromptMatchedWords((prev) => ({ ...prev, [pIdx]: [] }));
+                                  setPromptEndedFlags((prev) => ({ ...prev, [pIdx]: false }));
+                                }}
+                                className="font-ar cursor-pointer text-[11px] font-bold text-white/55 hover:text-white"
+                              >
+                                مسح المحاولة
+                              </button>
+                            </div>
+
+                            <p className="text-sm font-semibold leading-relaxed text-white/95">
+                              &ldquo;{renderHighlightedTranscript(transcript, matched)}&rdquo;
+                            </p>
+
+                            {/* Coaching Feedback Box */}
+                            <div className="border-t border-white/10 pt-2.5 text-right" dir="rtl">
+                              {matched.length > 0 ? (
+                                <p className="font-ar text-xs font-extrabold text-[#4ade80]">
+                                  ممتاز! استخدمت {matched.length} كلمة مستهدفة صح ({matched.join("، ")}).
+                                </p>
+                              ) : (
+                                <p className="font-ar text-xs font-bold text-[#fbbf24]">
+                                  بداية حلوة! حاول تدخل كلمة من كلمات الوحدة في إجابتك عشان تقوّي التدريب.
+                                </p>
+                              )}
+
+                              {ended && wordCount < 6 && (
+                                <p className="font-ar mt-1 text-[11px] font-semibold text-white/75">
+                                  إجابتك قصيرة ({wordCount} كلمات) — افتح «تلميح للإجابة» وحاول تقول جملتين كاملين.
+                                </p>
+                              )}
+
+                              {ended && unusedHintWords.length > 0 && (
+                                <p className="font-ar mt-1 text-[11px] font-semibold text-white/70">
+                                  للمرة الجاية جرّب تضيف:{" "}
+                                  <span className="font-extrabold text-white" dir="ltr">
+                                    {unusedHintWords.map((w) => w.word).join(" / ")}
+                                  </span>
+                                </p>
+                              )}
+                            </div>
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              </motion.section>
+            )}
+          </AnimatePresence>
+
+          {/* Bottom Step Navigation Footer */}
+          <footer className="mt-6 flex items-center justify-between gap-3" dir="rtl">
+            {nextStep ? (
+              <button
+                type="button"
+                onClick={() => handleSelectStep(nextStep.num)}
+                className="font-ar inline-flex cursor-pointer items-center gap-2 rounded-full px-6 py-3 text-xs font-extrabold text-white transition hover:brightness-110"
+                style={{ backgroundColor: unit.color }}
+              >
+                <span>
+                  الخطوة التالية: {nextStep.num} · {nextStep.label}
+                </span>
+                <ArrowLeft className="h-4 w-4" />
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => {
+                  soundEngine.playSuccess();
+                  onBack();
+                }}
+                className="font-ar inline-flex cursor-pointer items-center gap-2 rounded-full bg-emerald-600 px-6 py-3 text-xs font-extrabold text-white transition hover:brightness-110"
+              >
+                <Check className="h-4 w-4 stroke-[3]" />
+                <span>إنهاء الوحدة والرجوع للقائمة</span>
+              </button>
+            )}
+
+            {prevStep ? (
+              <button
+                type="button"
+                onClick={() => handleSelectStep(prevStep.num)}
+                className="font-ar inline-flex cursor-pointer items-center gap-2 rounded-full border border-white/15 px-5 py-3 text-xs font-extrabold text-white/80 transition hover:bg-white/[0.08] hover:text-white"
+              >
+                <ArrowRight className="h-4 w-4" />
+                <span>السابق: {prevStep.label}</span>
+              </button>
+            ) : (
+              <span />
+            )}
+          </footer>
+        </main>
       </div>
     </div>
   );

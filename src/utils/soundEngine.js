@@ -1,9 +1,10 @@
-// Reliable Real MP3 Audio Sprite Player (HTMLAudioElement) + Crisp Web Audio API SFX
+// Reliable Real MP3 Audio Player (HTMLAudioElement) + Neural /api/tts Word/Sentence Player + Crisp Web Audio API SFX
 
 class SoundEngine {
   constructor() {
     this.ctx = null;
     this.audioEl = null;
+    this.ttsEl = null;
     this.currentUrl = null;
     this.stopTimer = null;
     this.rafId = null;
@@ -52,9 +53,79 @@ class SoundEngine {
         this.audioEl.pause();
       } catch {}
     }
-    if ("speechSynthesis" in window) {
+    if (this.ttsEl) {
+      try {
+        this.ttsEl.pause();
+      } catch {}
+      this.ttsEl = null;
+    }
+    if (typeof window !== "undefined" && "speechSynthesis" in window) {
       window.speechSynthesis.cancel();
     }
+  }
+
+  // Real studio neural audio for any word, phrase, sentence, or speaking question
+  async speakText(text, { rate = 1, onStart, onEnd } = {}) {
+    const clean = (text || "").replace(/\s+/g, " ").trim();
+    if (!clean) {
+      if (onEnd) onEnd();
+      return;
+    }
+    this.unlock();
+    this.stopVoice();
+
+    const browserFallback = () => {
+      if (typeof window === "undefined" || !("speechSynthesis" in window)) {
+        if (onEnd) onEnd();
+        return;
+      }
+      try {
+        const utt = new SpeechSynthesisUtterance(clean);
+        utt.lang = "en-US";
+        utt.rate = Math.max(0.5, Math.min(1.6, rate * 0.94));
+        const voices = window.speechSynthesis.getVoices();
+        const nice = voices.find((v) =>
+          /Samantha|Aaron|Daniel|Google US English|Microsoft.*Natural/i.test(v.name)
+        );
+        if (nice) utt.voice = nice;
+        if (onStart) onStart();
+        utt.onend = () => onEnd && onEnd();
+        utt.onerror = () => onEnd && onEnd();
+        window.speechSynthesis.speak(utt);
+      } catch {
+        if (onEnd) onEnd();
+      }
+    };
+
+    try {
+      const url = `/api/tts?text=${encodeURIComponent(clean.slice(0, 500))}`;
+      const el = new Audio(url);
+      el.playbackRate = Math.max(0.5, Math.min(2, rate));
+      this.ttsEl = el;
+
+      el.onplay = () => {
+        if (this.ttsEl === el && onStart) onStart();
+      };
+      el.onended = () => {
+        if (this.ttsEl === el) this.ttsEl = null;
+        if (onEnd) onEnd();
+      };
+      el.onerror = () => {
+        if (this.ttsEl === el) {
+          this.ttsEl = null;
+          browserFallback();
+        }
+      };
+
+      await el.play();
+    } catch {
+      browserFallback();
+    }
+  }
+
+  // Backward-compatible alias used across components
+  speakFallback(text, options = {}) {
+    return this.speakText(text, options);
   }
 
   async playSegment(
@@ -94,7 +165,6 @@ class SoundEngine {
           };
           this.rafId = requestAnimationFrame(checkEnd);
 
-          // Safety timer fallback in case tab is backgrounded
           const maxMs = Math.max(300, ((end - start) / rate) * 1000 + 250);
           this.stopTimer = setTimeout(() => {
             if (this.audioEl && !this.audioEl.paused) {
@@ -102,8 +172,7 @@ class SoundEngine {
             }
             if (onEnd) onEnd();
           }, maxMs);
-        } catch (err) {
-          // Autoplay blocked before first user gesture — silently ignore until user clicks/types
+        } catch {
           if (onEnd) onEnd();
         }
       };
@@ -121,24 +190,8 @@ class SoundEngine {
       return;
     }
 
-    // Clean Web Speech fallback for lessons without MP3 yet
-    if (fallbackText && "speechSynthesis" in window) {
-      try {
-        const utt = new SpeechSynthesisUtterance(fallbackText);
-        utt.lang = "en-US";
-        utt.rate = rate * 0.94;
-        const voices = window.speechSynthesis.getVoices();
-        const nice = voices.find((v) =>
-          /Samantha|Aaron|Daniel|Google US English/.test(v.name)
-        );
-        if (nice) utt.voice = nice;
-        if (onStart) onStart();
-        utt.onend = () => onEnd && onEnd();
-        utt.onerror = () => onEnd && onEnd();
-        window.speechSynthesis.speak(utt);
-      } catch {
-        if (onEnd) onEnd();
-      }
+    if (fallbackText) {
+      await this.speakText(fallbackText, { rate, onStart, onEnd });
     }
   }
 
@@ -154,6 +207,78 @@ class SoundEngine {
       }
     }
     fn(this.ctx);
+  }
+
+  // Tactile mechanical ratchet/detent click for speed dial slider
+  playDetent(stepIndex = 2) {
+    this._withCtx((ctx) => {
+      const now = ctx.currentTime;
+      const baseFreq = 320 + stepIndex * 75;
+
+      // Crisp short tick transient
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = "triangle";
+      osc.frequency.setValueAtTime(baseFreq * 1.4, now);
+      osc.frequency.exponentialRampToValueAtTime(baseFreq * 0.65, now + 0.028);
+
+      gain.gain.setValueAtTime(0.16, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.036);
+
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(now);
+      osc.stop(now + 0.04);
+
+      // Subtle low body resonance
+      const body = ctx.createOscillator();
+      const bodyGain = ctx.createGain();
+      body.type = "sine";
+      body.frequency.setValueAtTime(140 + stepIndex * 20, now);
+      bodyGain.gain.setValueAtTime(0.08, now);
+      bodyGain.gain.exponentialRampToValueAtTime(0.001, now + 0.022);
+      body.connect(bodyGain);
+      bodyGain.connect(ctx.destination);
+      body.start(now);
+      body.stop(now + 0.025);
+    });
+  }
+
+  // Soft mechanical pop when opening/closing the speed dial drawer
+  playDialToggle(opening = true) {
+    this._withCtx((ctx) => {
+      const now = ctx.currentTime;
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = "sine";
+      osc.frequency.setValueAtTime(opening ? 340 : 480, now);
+      osc.frequency.exponentialRampToValueAtTime(opening ? 540 : 280, now + 0.055);
+      gain.gain.setValueAtTime(0.11, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.065);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(now);
+      osc.stop(now + 0.07);
+    });
+  }
+
+  // Crisp rising confirmation tick for checkboxes & rep counters
+  playCheck(level = 1) {
+    this._withCtx((ctx) => {
+      const now = ctx.currentTime;
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = "triangle";
+      const freq = 460 + Math.min(5, Math.max(0, level)) * 58;
+      osc.frequency.setValueAtTime(freq, now);
+      osc.frequency.exponentialRampToValueAtTime(freq * 1.15, now + 0.055);
+      gain.gain.setValueAtTime(0.14, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.085);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(now);
+      osc.stop(now + 0.09);
+    });
   }
 
   // Crisp, audible mechanical keystroke pop
