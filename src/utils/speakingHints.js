@@ -1,74 +1,143 @@
-// Smart contextual hint builder for Read to Speak speaking prompts
+// Natural, grammatically accurate speaking hint & example generator
+// Gives optional, free-form example answers WITH Arabic translations — never forces a rigid script.
 
 export function buildPromptHint(prompt, vocabulary = [], promptIdx = 0) {
   const q = (prompt || "").trim();
   const lower = q.toLowerCase();
 
-  // Pick 3 relevant target words from the unit's vocabulary (preferring words mentioned in the prompt first, then rotating)
-  const sorted = [...vocabulary].sort((a, b) => {
-    const aHit = lower.includes(a.word.toLowerCase()) ? -1 : 0;
-    const bHit = lower.includes(b.word.toLowerCase()) ? -1 : 0;
-    return aHit - bHit;
-  });
-  const startOffset = (promptIdx * 2) % Math.max(1, sorted.length - 2);
-  const picked = [];
-  for (const v of sorted) {
-    if (lower.includes(v.word.toLowerCase())) picked.push(v);
-  }
-  for (let i = startOffset; i < sorted.length && picked.length < 3; i++) {
-    if (!picked.some((p) => p.word === sorted[i].word)) picked.push(sorted[i]);
-  }
-  for (const v of sorted) {
-    if (picked.length >= 3) break;
-    if (!picked.some((p) => p.word === v.word)) picked.push(v);
+  // Separate vocabulary cleanly by POS so we never put an adverb/adj inside a noun slot!
+  const nouns = vocabulary.filter((v) => /^n/i.test(v.pos || ""));
+  const verbs = vocabulary.filter((v) => /^v/i.test(v.pos || ""));
+  const adjs = vocabulary.filter((v) => /^adj/i.test(v.pos || ""));
+  const advs = vocabulary.filter((v) => /^adv/i.test(v.pos || ""));
+
+  // Prefer words referenced in the prompt, then rotate cleanly
+  const rotatePick = (arr, offset = 0) =>
+    arr.length ? arr[(promptIdx + offset) % arr.length] : null;
+
+  const noun =
+    nouns.find((v) => lower.includes(v.word.toLowerCase())) ||
+    rotatePick(nouns, 0);
+  const verb =
+    verbs.find((v) => lower.includes(v.word.toLowerCase())) ||
+    rotatePick(verbs, 0);
+  const adj = rotatePick(adjs, 0);
+  const adv = rotatePick(advs, 0);
+
+  // Pick up to 3 varied optional words to display (with Arabic meanings)
+  const suggestedWords = [];
+  for (const cand of [noun, verb, adj, adv, ...vocabulary]) {
+    if (!cand) continue;
+    if (suggestedWords.length >= 3) break;
+    if (!suggestedWords.some((s) => s.word === cand.word)) {
+      suggestedWords.push(cand);
+    }
   }
 
-  const w1Obj = picked[0];
-  const w1 = w1Obj?.word || "routine";
-  const w1IsVerb = (w1Obj?.pos || "").toLowerCase().startsWith("v");
-  const w2 = picked[1]?.word || "focus";
-
-  let starter = "";
+  let examples = [];
   let tipAr = "";
 
-  if (/^do you\b|^have you\b|^can you\b|^would you\b|^are you\b/i.test(q)) {
-    starter = w1IsVerb
-      ? `Honestly, yes — usually I try to ${w1} my day carefully, and it makes me feel...`
-      : `Honestly, yes — ${w1} really matters to me because it makes me feel...`;
-    tipAr = "ابدأ بـ Yes أو No وبعدها اشرح السبب في جملة أو اتنين بمثال من يومك.";
+  if (/^do you check your phone/i.test(q)) {
+    examples = [
+      {
+        en: "Sometimes I check it right away, and it makes me feel rushed.",
+        ar: "أحياناً ببص عليه أول ما أصحى، وده بيخليني أحس باستعجال وتوتر.",
+      },
+      {
+        en: "I try to wait twenty minutes first so my mind stays calm.",
+        ar: "بحاول أستنى تلت ساعة الأول عشان دماغي تفضل هادية.",
+      },
+    ];
+    tipAr = "احكي اللي بتعمله فعلاً وإحساسك بعده — بأي كلمات إنجليزي مريحة لك.";
+  } else if (/^do you\b|^have you\b|^can you\b|^would you\b|^are you\b/i.test(q)) {
+    examples = [
+      {
+        en: "Yes, honestly I do that often because it feels natural for me.",
+        ar: "آه بصراحة بعمل كده كتير عشان ده بيريّحني وطبيعي بالنسبة لي.",
+      },
+      {
+        en: "Not really — I prefer keeping things simple and taking my time.",
+        ar: "مش أوي — بفضّل أمشي الأمور ببساطة وآخد وقتي.",
+      },
+    ];
+    tipAr = "جاوب بصراحة بـ Yes أو No وكمّل بجملة واحدة تشرح ليه، بأسلوبك الخاص.";
   } else if (/^why\b/i.test(q)) {
-    starter = w1IsVerb
-      ? `I think the main reason is that when you ${w1} consistently, everything becomes easier. For example,...`
-      : `I think the main reason is that ${w1} really affects our daily life. For example,...`;
-    tipAr = "اذكر سبباً واحداً واضحاً وبعدها هات مثال سريع من حياتك.";
+    examples = [
+      {
+        en: "I think small steps are easier to repeat every day without stress.",
+        ar: "أعتقد إن الخطوات الصغيرة أسهل في التكرار كل يوم من غير ضغط.",
+      },
+      {
+        en: "Over time, simple actions quietly build big changes in our life.",
+        ar: "مع الوقت، الأفعال البسيطة بتبني تغييرات كبيرة بهدوء في حياتنا.",
+      },
+    ];
+    tipAr = "قول رأيك الشخصي في سبب واحد واضح، ومش لازم تستخدم نفس الكلام ده.";
   } else if (/^what is one\b|^what's one\b/i.test(q)) {
-    starter = w1IsVerb
-      ? `One habit I would really love to build is learning to ${w1} calmly, because...`
-      : `One thing I would really love to improve is my ${w1}, because it helps me...`;
-    tipAr = "اختار حاجة واحدة محددة، واشرح ليه عايز تعملها أو ليه هي مهمة لك.";
+    examples = [
+      {
+        en: "I would like to drink water and stretch for five minutes every morning.",
+        ar: "نفسي أشرب مية وأعمل إطالات لمدة ٥ دقايق كل صبح.",
+      },
+      {
+        en: "One small thing I want to start is writing my main goal on paper.",
+        ar: "حاجة صغيرة عايز أبدأها هي إني أكتب أهم هدف ليّا على ورقة.",
+      },
+    ];
+    tipAr = "اختار أي عادة أو فكرة حقيقية في بالك واشرحها بجملة بسيطة.";
   } else if (/^what does\b|^how do you\b/i.test(q)) {
-    starter = w1IsVerb
-      ? `In my daily life, I usually start by taking a calm moment, and then I try to ${w1} my time better.`
-      : `In my daily life, I usually start by taking a calm moment, and then I focus on my ${w1}.`;
-    tipAr = "احكي الخطوات بالترتيب: الأول بعمل كذا، وبعدين كذا، وده بيخليني أحس بـ...";
+    examples = [
+      {
+        en: "Usually I wake up, drink some water, and sit quietly for ten minutes.",
+        ar: "عادةً بصحى، بشرب مية، وبقعد في هدوء لمدة عشر دقايق.",
+      },
+      {
+        en: "I start slowly before work so I can focus better all day.",
+        ar: "ببدأ يومي بهدوء قبل الشغل عشان أركز أحسن طول اليوم.",
+      },
+    ];
+    tipAr = "احكي خطوتين أو تلاتة بتعملهم فعلاً بالترتيب — كلام عادي وبسيط جداً.";
   } else if (/^tell me about\b|^describe\b/i.test(q)) {
-    starter = w1IsVerb
-      ? `I remember a time when I had to ${w1} things differently, and it really taught me...`
-      : `I remember a time when I had to deal with ${w1}, and it really taught me...`;
-    tipAr = "احكي موقف حقيقي صغير: حصل إمتى؟ عملت إيه؟ وإيه اللي اتعلمته منه؟";
+    examples = [
+      {
+        en: "I remember a day when I stayed calm and solved the problem step by step.",
+        ar: "فاكر يوم كنت فيه هادي وحلّيت المشكلة خطوة بخطوة.",
+      },
+      {
+        en: "It was a bit difficult at first, but I learned a lot from it.",
+        ar: "كان صعب شوية في الأول، بس اتعلمت منه كتير.",
+      },
+    ];
+    tipAr = "احكي أي موقف صغير حصل معاك بجمل قصيرة ومباشرة.";
   } else if (/^do you prefer\b|^which\b/i.test(q)) {
-    starter = `Personally, I prefer the option that feels more balanced and supports my ${w2}.`;
-    tipAr = "اختار اختيار واحد بوضوح وقول ليه بيفيدك أكتر من الاختيار التاني.";
+    examples = [
+      {
+        en: "Personally, I prefer the simpler option because it saves my energy.",
+        ar: "شخصياً بفضّل الاختيار الأبسط لأنه بيحافظ على طاقتي.",
+      },
+      {
+        en: "It depends on the day, though I usually lean toward what feels calmer.",
+        ar: "بتختلف حسب اليوم، بس عادةً بميل للحاجة الأهدى.",
+      },
+    ];
+    tipAr = "اختار أي ناحية تعجبك وقول السبب في جملة واحدة أو اتنين.";
   } else {
-    starter = w1IsVerb
-      ? `In my experience, learning how to ${w1} well makes a huge difference. Usually, I...`
-      : `In my experience, ${w1} plays a big role in this. Usually, I...`;
-    tipAr = "ابدأ برأيك الشخصي في جملة بسيطة، وبعدها ادعمه بموقف أو عادة من حياتك.";
+    examples = [
+      {
+        en: "For me, keeping things simple helps me stay calm and focused.",
+        ar: "بالنسبة لي، إن الأمور تفضل بسيطة ده بيساعدني أكون هادي ومركّز.",
+      },
+      {
+        en: "I am still practicing this, and every small step makes it easier.",
+        ar: "لسه بتدرّب على ده، وكل خطوة صغيرة بتخليه أسهل.",
+      },
+    ];
+    tipAr = "قول اللي في دماغك بحرية كاملة — الأمثلة دي بس عشان تفتحلك فكرة.";
   }
 
   return {
-    starter,
     tipAr,
-    suggestedWords: picked,
+    examples,
+    suggestedWords,
   };
 }

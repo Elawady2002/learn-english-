@@ -297,6 +297,7 @@ export function ReadToSpeakUnit({
   // Step 05 Speaking Prompts state
   const [openHints, setOpenHints] = useState(() => new Set());
   const [promptArMap, setPromptArMap] = useState({});
+  const [answerArMap, setAnswerArMap] = useState({});
   const [activePromptIdx, setActivePromptIdx] = useState(null);
   const [promptTranscripts, setPromptTranscripts] = useState({});
   const [promptMatchedWords, setPromptMatchedWords] = useState({});
@@ -1841,9 +1842,6 @@ export function ReadToSpeakUnit({
                     const wordCount = transcript
                       ? transcript.trim().split(/\s+/).filter(Boolean).length
                       : 0;
-                    const unusedHintWords = hint.suggestedWords.filter(
-                      (sw) => !matched.includes(sw.word)
-                    );
                     const isPromptPlaying = speakingKey === `prompt-${pIdx}`;
 
                     return (
@@ -1926,7 +1924,7 @@ export function ReadToSpeakUnit({
                           </button>
                         </div>
 
-                        {/* Expandable Hint Panel (Arabic question meaning + Starter + Target words) */}
+                        {/* Expandable Hint Panel (Optional free-form examples WITH Arabic translations!) */}
                         <AnimatePresence initial={false}>
                           {hintOpen && (
                             <motion.div
@@ -1936,121 +1934,144 @@ export function ReadToSpeakUnit({
                               transition={{ duration: 0.2 }}
                               className="overflow-hidden"
                             >
-                              <div className="mt-4 space-y-3 rounded-2xl border border-[#fde047]/25 bg-[#fde047]/[0.06] p-4">
+                              <div className="mt-4 space-y-3.5 rounded-2xl border border-white/[0.09] bg-white/[0.03] p-4">
+                                {/* Question Arabic Meaning */}
                                 {promptArMap[pIdx] && (
-                                  <div className="text-right" dir="rtl">
-                                    <span className="font-ar text-[10px] font-bold text-[#fde047]/80">
-                                      معنى السؤال:
+                                  <div className="border-b border-white/[0.07] pb-3 text-right" dir="rtl">
+                                    <span className="font-ar text-[10.5px] font-bold text-white/45">
+                                      معنى السؤال
                                     </span>
-                                    <p className="font-ar text-sm font-extrabold text-white">
+                                    <p className="font-ar mt-0.5 text-sm font-bold text-white/95">
                                       {promptArMap[pIdx]}
                                     </p>
                                   </div>
                                 )}
 
-                                <p className="font-ar text-right text-xs font-semibold text-white/80" dir="rtl">
+                                {/* Free-form reassurance */}
+                                <p className="font-ar text-right text-xs font-medium leading-relaxed text-[#f6d97e]/90" dir="rtl">
                                   💡 {hint.tipAr}
                                 </p>
 
-                                <div className="flex items-start justify-between gap-2 rounded-xl bg-black/25 p-3">
-                                  <div className="text-left">
-                                    <span className="text-[10px] font-extrabold uppercase tracking-wider text-white/50">
-                                      Sentence Starter
-                                    </span>
-                                    <p className="mt-0.5 text-sm font-bold italic text-[#f6f1e9]">
-                                      &ldquo;{hint.starter}&rdquo;
-                                    </p>
-                                  </div>
-                                  <button
-                                    type="button"
-                                    onClick={() =>
-                                      speakWithIndicator(
-                                        `starter-${pIdx}`,
-                                        hint.starter.replace(/\.\.\./g, ""),
-                                        0.92
-                                      )
-                                    }
-                                    className="flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-full bg-white/10 text-white hover:bg-white/20"
-                                    title="اسمع بداية الإجابة"
-                                  >
-                                    <Volume2 className="h-3.5 w-3.5" />
-                                  </button>
+                                {/* 2 Natural Example Ideas — Each WITH Arabic translation + Play Audio */}
+                                <div className="space-y-2">
+                                  <p className="font-ar text-right text-[10.5px] font-bold text-white/45" dir="rtl">
+                                    أفكار اختيارية للمساعدة (مش لازم تقلّدها)
+                                  </p>
+                                  {hint.examples.map((ex, eIdx) => {
+                                    const exKey = `hint-ex-${pIdx}-${eIdx}`;
+                                    const isExPlaying = speakingKey === exKey;
+                                    return (
+                                      <div
+                                        key={eIdx}
+                                        className="flex items-start gap-3 rounded-xl border border-white/[0.06] bg-black/25 px-3.5 py-2.5"
+                                      >
+                                        <button
+                                          type="button"
+                                          onClick={() => speakWithIndicator(exKey, ex.en, 0.92)}
+                                          className="mt-0.5 flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center rounded-full text-white/80 transition hover:bg-white/15 hover:text-white"
+                                          style={isExPlaying ? { backgroundColor: unit.color, color: "#fff" } : { backgroundColor: "rgba(255,255,255,0.08)" }}
+                                          title="اسمع المثال"
+                                        >
+                                          <Volume2 className="h-3.5 w-3.5" />
+                                        </button>
+                                        <div className="min-w-0 flex-1">
+                                          <p className="text-left text-[13.5px] font-semibold leading-snug text-white/95" dir="ltr">
+                                            &ldquo;{ex.en}&rdquo;
+                                          </p>
+                                          <p className="font-ar mt-1 text-right text-[12.5px] font-medium leading-relaxed text-white/60" dir="rtl">
+                                            {ex.ar}
+                                          </p>
+                                        </div>
+                                      </div>
+                                    );
+                                  })}
                                 </div>
 
-                                <div className="flex flex-wrap items-center gap-2" dir="rtl">
-                                  <span className="font-ar text-[11px] font-bold text-white/60">
-                                    كلمات مقترحة تستخدمها:
-                                  </span>
-                                  {hint.suggestedWords.map((sw) => (
-                                    <button
-                                      key={sw.word}
-                                      type="button"
-                                      onClick={() =>
-                                        speakWithIndicator(`sw-${pIdx}-${sw.word}`, sw.word, 0.92)
-                                      }
-                                      className="inline-flex cursor-pointer items-center gap-1.5 rounded-full border border-white/15 bg-black/25 px-3 py-1 text-xs font-bold text-white transition hover:bg-white/10"
-                                    >
-                                      <Volume2 className="h-3 w-3 opacity-70" />
-                                      <span dir="ltr">{sw.word}</span>
-                                      <span className="font-ar text-[10px] text-white/65">
-                                        ({sw.meaningAr})
-                                      </span>
-                                    </button>
-                                  ))}
-                                </div>
+                                {/* Optional Vocabulary Chips */}
+                                {hint.suggestedWords.length > 0 && (
+                                  <div className="flex flex-wrap items-center gap-1.5 border-t border-white/[0.07] pt-3" dir="rtl">
+                                    <span className="font-ar ml-1 text-[10.5px] font-bold text-white/45">
+                                      كلمات اختيارية:
+                                    </span>
+                                    {hint.suggestedWords.map((sw) => (
+                                      <button
+                                        key={sw.word}
+                                        type="button"
+                                        onClick={() =>
+                                          speakWithIndicator(`sw-${pIdx}-${sw.word}`, sw.word, 0.92)
+                                        }
+                                        className="inline-flex cursor-pointer items-center gap-1.5 rounded-full border border-white/10 bg-black/20 px-2.5 py-1 text-[11px] font-semibold text-white/85 transition hover:border-white/25 hover:bg-white/10"
+                                      >
+                                        <Volume2 className="h-2.5 w-2.5 opacity-60" />
+                                        <span dir="ltr">{sw.word}</span>
+                                        <span className="font-ar text-[10px] text-white/55">
+                                          {sw.meaningAr}
+                                        </span>
+                                      </button>
+                                    ))}
+                                  </div>
+                                )}
                               </div>
                             </motion.div>
                           )}
                         </AnimatePresence>
 
-                        {/* Live Answer Transcript + Actionable Coaching Feedback */}
+                        {/* Live Answer Transcript + Supportive Free-Form Feedback */}
                         {transcript && (
-                          <div className="mt-4 space-y-3 rounded-2xl border border-white/10 bg-black/25 p-4">
+                          <div className="mt-4 space-y-3 rounded-2xl border border-white/[0.08] bg-black/25 p-4">
                             <div className="flex items-center justify-between gap-2">
-                              <span className="text-[11px] font-extrabold uppercase tracking-wider text-white/55">
-                                Your Answer ({wordCount} words)
+                              <span className="text-[11px] font-bold text-white/50 tabular-nums">
+                                Your answer · {wordCount} {wordCount === 1 ? "word" : "words"}
                               </span>
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setPromptTranscripts((prev) => ({ ...prev, [pIdx]: "" }));
-                                  setPromptMatchedWords((prev) => ({ ...prev, [pIdx]: [] }));
-                                  setPromptEndedFlags((prev) => ({ ...prev, [pIdx]: false }));
-                                }}
-                                className="font-ar cursor-pointer text-[11px] font-bold text-white/55 hover:text-white"
-                              >
-                                مسح المحاولة
-                              </button>
+                              <div className="flex items-center gap-3">
+                                <button
+                                  type="button"
+                                  onClick={async () => {
+                                    const ar = await fetchArabicQuick(transcript, translateCacheRef.current);
+                                    if (ar) setAnswerArMap((prev) => ({ ...prev, [pIdx]: ar }));
+                                  }}
+                                  className="font-ar cursor-pointer text-[11px] font-semibold text-white/55 transition hover:text-white"
+                                >
+                                  ترجم كلامي
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setPromptTranscripts((prev) => ({ ...prev, [pIdx]: "" }));
+                                    setPromptMatchedWords((prev) => ({ ...prev, [pIdx]: [] }));
+                                    setPromptEndedFlags((prev) => ({ ...prev, [pIdx]: false }));
+                                    setAnswerArMap((prev) => ({ ...prev, [pIdx]: "" }));
+                                  }}
+                                  className="font-ar cursor-pointer text-[11px] font-semibold text-white/45 transition hover:text-white"
+                                >
+                                  مسح
+                                </button>
+                              </div>
                             </div>
 
-                            <p className="text-sm font-semibold leading-relaxed text-white/95">
+                            <p className="text-sm font-medium leading-relaxed text-white/95">
                               &ldquo;{renderHighlightedTranscript(transcript, matched)}&rdquo;
                             </p>
 
-                            {/* Coaching Feedback Box */}
-                            <div className="border-t border-white/10 pt-2.5 text-right" dir="rtl">
+                            {answerArMap[pIdx] && (
+                              <p className="font-ar rounded-lg bg-white/[0.05] px-3 py-2 text-right text-xs font-medium text-white/75" dir="rtl">
+                                {answerArMap[pIdx]}
+                              </p>
+                            )}
+
+                            {/* Warm, Non-Rigid Coaching Note */}
+                            <div className="border-t border-white/[0.07] pt-2.5 text-right" dir="rtl">
                               {matched.length > 0 ? (
-                                <p className="font-ar text-xs font-extrabold text-[#4ade80]">
-                                  ممتاز! استخدمت {matched.length} كلمة مستهدفة صح ({matched.join("، ")}).
+                                <p className="font-ar text-xs font-semibold text-[#4ade80]">
+                                  ممتاز! عبرت بحريتك وكمان استخدمت {matched.length === 1 ? "كلمة" : `${matched.length} كلمات`} من الوحدة ({matched.join("، ")}).
+                                </p>
+                              ) : ended && wordCount >= 5 ? (
+                                <p className="font-ar text-xs font-semibold text-white/80">
+                                  عاش إنك جاوبت بطريقتك! أي إجابة مفهومة وطبيعية بتطوّر كلامك.
                                 </p>
                               ) : (
-                                <p className="font-ar text-xs font-bold text-[#fbbf24]">
-                                  بداية حلوة! حاول تدخل كلمة من كلمات الوحدة في إجابتك عشان تقوّي التدريب.
-                                </p>
-                              )}
-
-                              {ended && wordCount < 6 && (
-                                <p className="font-ar mt-1 text-[11px] font-semibold text-white/75">
-                                  إجابتك قصيرة ({wordCount} كلمات) — افتح «تلميح للإجابة» وحاول تقول جملتين كاملين.
-                                </p>
-                              )}
-
-                              {ended && unusedHintWords.length > 0 && (
-                                <p className="font-ar mt-1 text-[11px] font-semibold text-white/70">
-                                  للمرة الجاية جرّب تضيف:{" "}
-                                  <span className="font-extrabold text-white" dir="ltr">
-                                    {unusedHintWords.map((w) => w.word).join(" / ")}
-                                  </span>
+                                <p className="font-ar text-xs font-medium text-white/60">
+                                  تمام — كمّل بأي جملة مريحة لك، مش لازم تلتزم بكلمات معينة.
                                 </p>
                               )}
                             </div>
